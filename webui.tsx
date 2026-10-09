@@ -1,0 +1,885 @@
+import * as React from 'preact'
+import { ReactRefEx, css } from 'partic2/pComponentUi/domui'
+import { bindToRemoteRpcTask, getPersistentRegistered, importRemoteModule, ServerHostWorker1RpcName } from 'partic2/pxprpcClient/registry'
+import { LogHandlerArg0, Task, assert, requirejs, throwIfAbortError } from 'partic2/jsutils1/base'
+import { GetPersistentConfig, getResourceManager, path, RequestDownload, SavePersistentConfig, selectFile, useDeviceWidth } from 'partic2/jsutils1/webutils'
+import { promptWithForm, SimpleReactForm1 } from 'partic2/pComponentUi/input'
+import { alert, confirm, prompt, ensureRootWindowContainer, language, rootWindowGroup } from 'partic2/pComponentUi/window'
+import { Singleton, utf8conv } from 'partic2/CodeRunner/jsutils2'
+
+var registryModuleName = 'partic2/packageManager/registry'
+
+export var __name__ = requirejs.getLocalRequireModule(require)
+
+import type * as registryModType from 'partic2/packageManager/registry'
+import type { PxseedConfig } from 'pxseedBuildScript/buildlib'
+import { PlainTextEditorInput, TextEditor } from 'partic2/pComponentUi/texteditor'
+import { DefaultWorkspaceWindowComponent, openNewWindow, openNewWindowPipeline } from 'partic2/pComponentUi/workspace'
+import { getIconUrl } from 'partic2/pxseedMedia1/index1'
+import { SimpleLogViewer } from '../CodeRunner/Component1'
+
+let resourceManager = getResourceManager(__name__)
+
+// ---------------------------------------------------------------------------
+// i18n
+// ---------------------------------------------------------------------------
+let i18n = {
+    packageManager: 'Package Manager',
+    searchPlaceholder: 'Search packages by name or description...',
+    install: 'Install',
+    installHint: 'URL or package name (e.g. partic2/xxx or https://...)',
+    installBtn: 'Install',
+    uninstall: 'Uninstall',
+    upgrade: 'Upgrade',
+    launch: 'Launch',
+    createPackage: 'Create Package',
+    exportInstallation: 'Export',
+    importInstallation: 'Import',
+    upgradeCorePackages: 'Upgrade Core',
+    cleanPackageInstallCache: 'Clean Cache',
+    updatePackageIndex: 'Update Index',
+    openNotebook: 'Notebook',
+    refresh: 'Refresh',
+    allPackages: 'All',
+    webuiOnly: 'WebUI only',
+    showing: 'Showing',
+    packages: 'packages',
+    noPackages: 'No packages found.',
+    ready: 'Ready',
+    installing: 'Installing...',
+    uninstalling: 'Uninstalling...',
+    upgrading: 'Upgrading...',
+    cleaning: 'Cleaning...',
+    updating: 'Updating index...',
+    upgradingCore: 'Upgrading core packages...',
+    done: 'Done',
+    error: 'Error',
+    confirmUninstall: 'Uninstall package',
+    confirmUpgradeCore: 'Upgrade pxseed core packages?',
+    description: 'Description',
+    name: 'Name',
+    loaders: 'Loaders',
+    dependencies: 'Dependencies',
+    webuiEntry: 'WebUI entry',
+    webuiLabel: 'WebUI label',
+    webuiIcon: 'WebUI icon',
+    clean: 'Clean',
+    repositories: 'Repositories',
+    packageName: 'Package name',
+    urlOrPackageName: 'URL / package name',
+}
+
+if (language.get().split('-').includes('zh')) {
+    i18n.packageManager = '包管理'
+    i18n.searchPlaceholder = '按名称或描述搜索包...'
+    i18n.install = '安装'
+    i18n.installHint = 'URL 或包名（如 partic2/xxx 或 https://...）'
+    i18n.installBtn = '安装'
+    i18n.uninstall = '卸载'
+    i18n.upgrade = '升级'
+    i18n.launch = '启动'
+    i18n.createPackage = '创建包'
+    i18n.exportInstallation = '导出'
+    i18n.importInstallation = '导入'
+    i18n.upgradeCorePackages = '升级核心'
+    i18n.cleanPackageInstallCache = '清理缓存'
+    i18n.updatePackageIndex = '更新索引'
+    i18n.openNotebook = '笔记本'
+    i18n.refresh = '刷新'
+    i18n.allPackages = '全部'
+    i18n.webuiOnly = '仅WebUI'
+    i18n.showing = '显示'
+    i18n.packages = '个包'
+    i18n.noPackages = '未找到匹配的包。'
+    i18n.ready = '就绪'
+    i18n.installing = '正在安装...'
+    i18n.uninstalling = '正在卸载...'
+    i18n.upgrading = '正在升级...'
+    i18n.cleaning = '正在清理...'
+    i18n.updating = '正在更新索引...'
+    i18n.upgradingCore = '正在升级核心包...'
+    i18n.done = '完成'
+    i18n.error = '错误'
+    i18n.confirmUninstall = '卸载包'
+    i18n.confirmUpgradeCore = '升级 pxseed 核心包？'
+    i18n.description = '描述'
+    i18n.name = '名称'
+    i18n.loaders = '加载器'
+    i18n.dependencies = '依赖'
+    i18n.webuiEntry = 'WebUI 入口'
+    i18n.webuiLabel = 'WebUI 标签'
+    i18n.webuiIcon = 'WebUI 图标'
+    i18n.clean = '清理'
+    i18n.repositories = '仓库'
+    i18n.packageName = '包名'
+    i18n.urlOrPackageName = 'URL / 包名'
+}
+
+// ---------------------------------------------------------------------------
+// Remote modules
+// ---------------------------------------------------------------------------
+let remoteModule = {
+    registry: new Singleton(async () => {
+        return await importRemoteModule(
+            await (await getPersistentRegistered(ServerHostWorker1RpcName))!.ensureConnected(),
+            'partic2/packageManager/registry'
+        ) as typeof import('partic2/packageManager/registry')
+    }),
+    jsutils2: new Singleton(async () => {
+        return await importRemoteModule(
+            await (await getPersistentRegistered(ServerHostWorker1RpcName))!.ensureConnected(),
+            'partic2/CodeRunner/jsutils2'
+        ) as typeof import('partic2/CodeRunner/jsutils2')
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Shared helpers
+// ---------------------------------------------------------------------------
+async function runWithLog(title: string, fn: (registry: typeof import('partic2/packageManager/registry')) => any) {
+    const registry = await remoteModule.registry.get()
+    const jsutils2 = await remoteModule.jsutils2.get()
+    let logBuffer = await jsutils2.newEventBuffer<LogHandlerArg0>()
+    await openNewWindow(<SimpleLogViewer logSources={[logBuffer]} />, { title })
+    await Task.fork(function* () {
+        bindToRemoteRpcTask()
+        yield jsutils2.setTaskLocalLogBuffer(logBuffer)
+        yield fn(registry)
+    }).run()
+}
+
+export async function startWebuiForPackage(pkgName: string) {
+    let registry = await remoteModule.registry.get()
+    let config1 = await registry.getPxseedConfigForPackage(pkgName)
+    assert(config1 != null, 'package not found.')
+    assert(config1.extra?.[registryModuleName]?.webui != undefined, 'No webui info found in package')
+    let pmopt = config1.extra[registryModuleName] as registryModType.PackageManagerConfig
+    let entry = pmopt.webui!.entry
+    if (entry.startsWith('.')) {
+        entry = path.join(pkgName, entry)
+    }
+    let entryModule = await import(entry)
+    if (entryModule.main != undefined) {
+        Task.fork(function* (): Generator<any, any> {
+            let r: any = null
+            if (entryModule.main.constructor.name == 'GeneratorFunction') {
+                r = yield* entryModule.main('webui')
+            } else {
+                r = entryModule.main('webui')
+                if (r instanceof Promise) {
+                    r = yield r
+                }
+            }
+        }).run()
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Theme
+// ---------------------------------------------------------------------------
+const theme = {
+    pageBg: '#f1f5f9',
+    cardBg: '#ffffff',
+    border: '#e2e8f0',
+    borderStrong: '#cbd5e1',
+    text: '#0f172a',
+    textMuted: '#64748b',
+    textFaint: '#94a3b8',
+    primary: '#2563eb',
+    primaryHover: '#1d4ed8',
+    primarySoft: '#dbeafe',
+    danger: '#dc2626',
+    dangerSoft: '#fee2e2',
+    success: '#16a34a',
+    successSoft: '#dcfce7',
+    warning: '#d97706',
+    warningSoft: '#fef3c7',
+    hoverBg: '#f8fafc',
+    inputBg: '#ffffff',
+    radius: '10px',
+    radiusSm: '6px',
+    shadow: '0 1px 3px rgba(15,23,42,0.08), 0 1px 2px rgba(15,23,42,0.04)',
+    shadowHover: '0 4px 12px rgba(15,23,42,0.12)',
+}
+
+// ---------------------------------------------------------------------------
+// Package card
+// ---------------------------------------------------------------------------
+interface PackageCardProps {
+    pkg: PxseedConfig
+    onLaunch: () => void
+    onUpgrade: () => void
+    onUninstall: () => void
+}
+
+class PackageCard extends React.Component<PackageCardProps, { hover: boolean }> {
+    constructor(props: PackageCardProps, ctx: any) {
+        super(props, ctx)
+        this.setState({ hover: false })
+    }
+    get pmopt(): registryModType.PackageManagerConfig | undefined {
+        return this.props.pkg.extra?.[registryModuleName]
+    }
+    hasWebui(): boolean {
+        return this.pmopt?.webui != undefined
+    }
+    iconUrl(): string {
+        let icon = this.pmopt?.webui?.icon
+        if (icon == undefined || icon == '') {
+            return getIconUrl('package.svg')
+        }
+        return resourceManager.getUrl(icon)
+    }
+    label(): string {
+        return this.pmopt?.webui?.label ?? this.props.pkg.name
+    }
+    render() {
+        let pkg = this.props.pkg
+        let hasWebui = this.hasWebui()
+        let desc = pkg.description ?? ''
+        return (
+            <div
+                className={css.simpleCard}
+                style={{
+                    background: theme.cardBg,
+                    border: '1px solid ' + theme.border,
+                    borderRadius: theme.radius,
+                    padding: '14px',
+                    margin: '6px',
+                    width: '240px',
+                    minHeight: '150px',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    boxShadow: this.state.hover ? theme.shadowHover : theme.shadow,
+                    transition: 'box-shadow 0.15s ease, transform 0.15s ease',
+                    transform: this.state.hover ? 'translateY(-2px)' : 'none',
+                    cursor: 'default',
+                }}
+                onMouseOver={() => this.setState({ hover: true })}
+                onMouseOut={() => this.setState({ hover: false })}
+            >
+                {/* Header: icon + label */}
+                <div className={css.flexRow} style={{ alignItems: 'flex-start', gap: '10px', marginBottom: '8px' }}>
+                    <div style={{
+                        width: '44px', height: '44px', borderRadius: theme.radiusSm,
+                        background: theme.primarySoft, display: 'flex', alignItems: 'center', justifyContent: 'center',
+                        flexShrink: 0,
+                    }}>
+                        <img src={this.iconUrl()} style={{ width: '28px', height: '28px' }} />
+                    </div>
+                    <div style={{ flexGrow: 1, minWidth: 0 }}>
+                        <div style={{
+                            fontWeight: 600, fontSize: '14px', color: theme.text,
+                            wordBreak: 'break-all', lineHeight: '1.3',
+                        }}>{this.label()}</div>
+                        <div style={{ fontSize: '11px', color: theme.textFaint, wordBreak: 'break-all', marginTop: '2px' }}>{pkg.name}</div>
+                    </div>
+                </div>
+
+                {/* Description */}
+                {desc != '' && (
+                    <div style={{
+                        fontSize: '12px', color: theme.textMuted, lineHeight: '1.4',
+                        marginBottom: '10px', overflow: 'hidden',
+                        display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical',
+                    }}>{desc}</div>
+                )}
+
+                {/* Tags */}
+                <div className={css.flexRow} style={{ flexWrap: 'wrap', gap: '4px', marginBottom: '10px' }}>
+                    {hasWebui && (
+                        <span style={{
+                            fontSize: '10px', padding: '2px 6px', borderRadius: '10px',
+                            background: theme.primarySoft, color: theme.primary, fontWeight: 600,
+                        }}>WebUI</span>
+                    )}
+                </div>
+
+                {/* Actions */}
+                <div className={css.flexRow} style={{ marginTop: 'auto', gap: '6px' }}>
+                    {hasWebui && (
+                        <button
+                            onClick={() => this.props.onLaunch()}
+                            style={btnStyle(theme.primary, '#fff', theme.primaryHover, true)}
+                            title={i18n.launch}
+                        >
+                            <img src={getIconUrl('play.svg')} style={btnIcon} />
+                            <span>{i18n.launch}</span>
+                        </button>
+                    )}
+                    <button
+                        onClick={() => this.props.onUpgrade()}
+                        style={btnStyle('#fff', theme.primary, theme.primarySoft)}
+                        title={i18n.upgrade}
+                    >
+                        <img src={getIconUrl('refresh-cw.svg')} style={btnIcon} />
+                    </button>
+                    <button
+                        onClick={() => this.props.onUninstall()}
+                        style={btnStyle('#fff', theme.danger, theme.dangerSoft)}
+                        title={i18n.uninstall}
+                    >
+                        <img src={getIconUrl('trash-2.svg')} style={btnIcon} />
+                    </button>
+                </div>
+            </div>
+        )
+    }
+}
+
+const btnIcon: React.CSSProperties = { width: '14px', height: '14px' }
+
+function btnStyle(bg: string, fg: string, hoverBg: string, filled: boolean = false): React.CSSProperties {
+    return {
+        display: 'inline-flex', alignItems: 'center', gap: '4px',
+        background: bg, color: fg,
+        border: filled ? 'none' : '1px solid ' + (bg === '#fff' ? theme.border : bg),
+        borderRadius: theme.radiusSm, padding: '5px 10px',
+        fontSize: '12px', fontWeight: 600, cursor: 'pointer',
+        transition: 'background 0.15s ease',
+        whiteSpace: 'nowrap',
+    } as any
+}
+
+// ---------------------------------------------------------------------------
+// Main panel
+// ---------------------------------------------------------------------------
+interface PackagePanelState {
+    packageList: PxseedConfig[]
+    statusText: string
+    statusKind: 'idle' | 'busy' | 'error'
+    filter: string
+    webuiOnly: boolean
+}
+
+class PackagePanel extends React.Component<{}, PackagePanelState> {
+    rref = {
+        installInput: new ReactRefEx<TextEditor>(),
+    }
+    constructor(props: any, ctx: any) {
+        super(props, ctx)
+        this.setState({ packageList: [], statusText: i18n.ready, statusKind: 'idle', filter: '', webuiOnly: false })
+    }
+
+    // ---- Actions ----------------------------------------------------------
+    async setStatus(text: string, kind: PackagePanelState['statusKind'] = 'busy') {
+        this.setState({ statusText: text, statusKind: kind })
+    }
+
+    async install() {
+        let dlg = await prompt(
+            <div className={css.flexColumn} style={{ gap: '8px', width: '360px' }}>
+                <div style={{ color: theme.textMuted, fontSize: '13px' }}>{i18n.installHint}</div>
+                <TextEditor
+                    ref={this.rref.installInput}
+                    divClass={[css.simpleCard]}
+                    divStyle={{ width: '100%' }}
+                />
+            </div>,
+            i18n.install
+        )
+        if ((await dlg.response.get()) === 'cancel') {
+            dlg.close()
+            return
+        }
+        let source = (await this.rref.installInput.waitValid()).getPlainText().trim()
+        dlg.close()
+        if (source === '') return
+        this.setStatus(i18n.installing)
+        try {
+            await runWithLog('INSTALL', (registry) => registry.installPackage!(source))
+            await this.refreshList()
+        } catch (err: any) {
+            throwIfAbortError(err)
+            this.setStatus(i18n.error + ': ' + err.message, 'error')
+            alert('Failed: ' + err.message + err.remoteStack)
+        } finally {
+            if (this.state.statusKind !== 'error') this.setStatus(i18n.ready, 'idle')
+        }
+    }
+
+    async uninstall(pkgName: string) {
+        if ((await confirm(`${i18n.confirmUninstall} ${pkgName}?`)) !== 'ok') return
+        this.setStatus(i18n.uninstalling)
+        try {
+            let registry = await remoteModule.registry.get()
+            await registry.uninstallPackage!(pkgName)
+            await this.refreshList()
+        } catch (err: any) {
+            throwIfAbortError(err)
+            this.setStatus(i18n.error + ': ' + err.message, 'error')
+            alert('Failed: ' + err.message + err.remoteStack)
+        } finally {
+            if (this.state.statusKind !== 'error') this.setStatus(i18n.ready, 'idle')
+        }
+    }
+
+    async upgrade(pkgName: string) {
+        this.setStatus(i18n.upgrading)
+        try {
+            await runWithLog('UPGRADE ' + pkgName, (registry) => registry.upgradePackage!(pkgName))
+            await this.refreshList()
+        } catch (err: any) {
+            throwIfAbortError(err)
+            this.setStatus(i18n.error + ': ' + err.message, 'error')
+            alert('Failed: ' + err.message + err.remoteStack)
+        } finally {
+            if (this.state.statusKind !== 'error') this.setStatus(i18n.ready, 'idle')
+        }
+    }
+
+    async exportPackagesInstallation() {
+        const registry = await remoteModule.registry.get()
+        let result = await registry.exportPackagesInstallation!()
+        RequestDownload(new TextEncoder().encode(JSON.stringify(result, undefined, 2)), 'packages-export.txt')
+    }
+
+    async importPackagesInstallation() {
+        let selected = await selectFile()
+        if (selected != null && selected.length > 0) {
+            let registry = await remoteModule.registry.get()
+            try {
+                registry.importPackagesInstallation!(
+                    JSON.parse(utf8conv(new Uint8Array(await selected.item(0)!.arrayBuffer())))
+                )
+                await this.refreshList()
+            } catch (err: any) {
+                alert('Failed: ' + err.message)
+            }
+        }
+    }
+
+    async upgradeCorePackages() {
+        if ((await confirm(i18n.confirmUpgradeCore)) !== 'ok') return
+        this.setStatus(i18n.upgradingCore)
+        try {
+            await runWithLog('UPGRADE CORE', (registry) => registry.UpgradeCorePackages())
+            await this.refreshList()
+        } catch (err: any) {
+            throwIfAbortError(err)
+            this.setStatus(i18n.error + ': ' + err.message, 'error')
+            alert('Failed: ' + err.message + err.remoteStack)
+        } finally {
+            if (this.state.statusKind !== 'error') this.setStatus(i18n.ready, 'idle')
+        }
+    }
+
+    async cleanPackageInstallCache() {
+        this.setStatus(i18n.cleaning)
+        try {
+            let registry = await remoteModule.registry.get()
+            await registry.cleanPackageInstallCache()
+        } catch (err: any) {
+            throwIfAbortError(err)
+            this.setStatus(i18n.error + ': ' + err.message, 'error')
+            alert('Failed: ' + err.message + err.remoteStack)
+        } finally {
+            if (this.state.statusKind !== 'error') this.setStatus(i18n.ready, 'idle')
+        }
+    }
+
+    async updatePackageIndex() {
+        this.setStatus(i18n.updating)
+        try {
+            let registry = await remoteModule.registry.get()
+            await registry.updatePackagesDatabase()
+            await this.refreshList()
+        } catch (err: any) {
+            throwIfAbortError(err)
+            this.setStatus(i18n.error + ': ' + err.message, 'error')
+            alert('Failed: ' + err.message + err.remoteStack)
+        } finally {
+            if (this.state.statusKind !== 'error') this.setStatus(i18n.ready, 'idle')
+        }
+    }
+
+    async showCreatePackage() {
+        try {
+            let basicInfo = await promptWithForm(<SimpleReactForm1>{(form1) => {
+                return <div style={{ padding: '8px', minWidth: '380px' }}>
+                    <div style={formLabelStyle}>{i18n.name}:</div>
+                    <div><input style={textInputStyle} ref={form1.getRefForInput('name')} type='text' /></div>
+                    <div style={formLabelStyle}>{i18n.loaders}:</div>
+                    <PlainTextEditorInput ref={form1.getRefForInput('loaders')} divStyle={{ border: '1px solid ' + theme.borderStrong, minHeight: '80px' }} />
+                    <div style={formLabelStyle}>{i18n.description}:</div>
+                    <PlainTextEditorInput ref={form1.getRefForInput('description')} divStyle={{ border: '1px solid ' + theme.borderStrong, minHeight: '60px' }} />
+                    <div style={formLabelStyle}>{i18n.dependencies}:</div>
+                    <PlainTextEditorInput ref={form1.getRefForInput('dependencies')} divStyle={{ border: '1px solid ' + theme.borderStrong, minHeight: '50px' }} />
+                    <div style={formLabelStyle}>{i18n.webuiEntry}:</div>
+                    <div><input style={textInputStyle} ref={form1.getRefForInput('entry')} type='text' /></div>
+                    <div style={formLabelStyle}>{i18n.webuiLabel}:</div>
+                    <div><input style={textInputStyle} ref={form1.getRefForInput('label')} type='text' /></div>
+                    <div style={formLabelStyle}>{i18n.webuiIcon}:</div>
+                    <div><input style={textInputStyle} ref={form1.getRefForInput('icon')} type='text' /></div>
+                </div>
+            }}</SimpleReactForm1>, {
+                title: i18n.createPackage,
+                initialValue: {
+                    name: 'scopeName/packageName',
+                    loaders: JSON.stringify([
+                        { "name": "copyFiles", "include": ["assets/**/*"] },
+                        { "name": "typescript" }
+                    ], undefined, 4),
+                    description: '',
+                    dependencies: '',
+                    entry: './webui',
+                    label: '',
+                    icon: '',
+                }
+            })
+            if (basicInfo == null) return
+            try {
+                let registry = await remoteModule.registry.get()
+                let scopeName = (basicInfo.name as string).split('/')[0]
+                let urlTpl = await registry.getUrlTemplateFromScopeName!(scopeName)
+                let repos: any = {}
+                repos[scopeName] = urlTpl ?? ['https://github.com/' + scopeName + '/pxseed-${subname}']
+                let cfg: PxseedConfig = {
+                    name: basicInfo.name,
+                    loaders: JSON.parse(basicInfo.loaders),
+                    description: basicInfo.description,
+                    extra: {},
+                } as any
+                let opt: registryModType.PackageManagerConfig = {}
+                let entry = basicInfo.entry as string
+                if (entry != '') {
+                    if (entry.startsWith('./')) entry = basicInfo.name + entry.substring(1)
+                    opt.webui = { entry, label: basicInfo.label || basicInfo.name }
+                    let icon = basicInfo.icon as string
+                    if (icon != '') {
+                        if (icon.startsWith('./')) icon = basicInfo.name + icon.substring(1)
+                        opt.webui.icon = icon
+                    }
+                }
+                let deps = (basicInfo.dependencies as string).split(',').map((s: string) => s.trim()).filter((v: string) => v != '')
+                if (deps.length > 0) opt.dependencies = deps
+                opt.repositories = repos
+                ;(cfg as any).extra[registryModuleName] = opt
+                await registry.createPackageTemplate1!(cfg)
+                await alert(i18n.done, 'CAUTION')
+            } catch (err: any) {
+                throwIfAbortError(err)
+                alert('Failed: ' + err.message + err.stack + '\n--------\n' + err.remoteStack)
+            }
+        } catch (err: any) {
+            await alert(err.message + '\n' + err.stack, 'ERROR')
+        }
+        await this.refreshList()
+    }
+
+    async openNotebook() {
+        try {
+            let { openWorkspaceWithProfile } = await import('partic2/JsNotebook/workspace')
+            let nbw = await openWorkspaceWithProfile.openJSNotebookFirstProfileWorkspace({
+                defaultRpc: ServerHostWorker1RpcName,
+                defaultStartupScript: `import2env('partic2/jsutils1/base');
+import2env('partic2/jsutils1/webutils');
+import2env('partic2/CodeRunner/jsutils2');
+import2env('partic2/packageManager/registry');`,
+                notebookDirectory: path.join(__name__, '..', 'notebook'),
+                sampleCode: [`installPackage('xxx')`, `listPackagesArray('')`]
+            })
+            nbw.title = 'PackageManager'
+            await nbw.start()
+        } catch (err: any) {
+            await alert(err.errorMessage, i18n.error)
+        }
+    }
+
+    // ---- List & filter ----------------------------------------------------
+    async refreshList() {
+        try {
+            let registry = await remoteModule.registry.get()
+            this.setState({ packageList: await registry.listPackagesArray('') })
+        } catch (err: any) {
+            this.setState({
+                packageList: [],
+                statusText: 'Failed to connect to server: ' + err.toString(),
+                statusKind: 'error',
+            })
+        }
+    }
+
+    componentDidMount(): void {
+        this.refreshList()
+    }
+
+    filteredPackages(): PxseedConfig[] {
+        let kw = this.state.filter.trim().toLowerCase()
+        let list = this.state.packageList
+        if (this.state.webuiOnly) {
+            list = list.filter(p => p.extra?.[registryModuleName]?.webui != undefined)
+        }
+        if (kw === '') return list
+        return list.filter(p => {
+            let pmcfg = p.extra?.[registryModuleName]
+            if (p.name.toLowerCase().includes(kw)) return true
+            if (p.description?.toLowerCase().includes(kw)) return true
+            if (pmcfg?.webui?.label?.toLowerCase().includes(kw)) return true
+            return false
+        })
+    }
+
+    // ---- Render -----------------------------------------------------------
+    render() {
+        let filtered = this.filteredPackages()
+        let busy = this.state.statusKind === 'busy'
+        return (
+            <div className={css.flexColumn} style={{
+                height: '100%', background: theme.pageBg, color: theme.text,
+                fontFamily: 'system-ui, -apple-system, Segoe UI, Arial, sans-serif',
+            }}>
+                {/* Header */}
+                <div className={css.flexRow} style={{
+                    alignItems: 'center', padding: '12px 16px',
+                    background: theme.cardBg, borderBottom: '1px solid ' + theme.border,
+                    gap: '12px', flexWrap: 'wrap',
+                }}>
+                    <div className={css.flexRow} style={{ alignItems: 'center', gap: '10px' }}>
+                        <div style={{
+                            width: '32px', height: '32px', borderRadius: theme.radiusSm,
+                            background: theme.primary, display: 'flex', alignItems: 'center', justifyContent: 'center',
+                        }}>
+                            <img src={getIconUrl('package.svg')} style={{ width: '20px', height: '20px', filter: 'brightness(0) invert(1)' }} />
+                        </div>
+                        <div style={{ fontSize: '16px', fontWeight: 700 }}>{i18n.packageManager}</div>
+                    </div>
+
+                    {/* Search */}
+                    <div className={css.flexRow} style={{
+                        alignItems: 'center', flex: '1 1 280px', maxWidth: '480px',
+                        background: theme.inputBg, border: '1px solid ' + theme.borderStrong,
+                        borderRadius: theme.radiusSm, padding: '0 10px',
+                    }}>
+                        <img src={getIconUrl('search.svg')} style={{ width: '16px', height: '16px', opacity: 0.5 }} />
+                        <input
+                            type="text"
+                            value={this.state.filter}
+                            onInput={(e: any) => this.setState({ filter: e.currentTarget.value })}
+                            placeholder={i18n.searchPlaceholder}
+                            style={{
+                                border: 'none', outline: 'none', flexGrow: 1,
+                                padding: '8px 8px', fontSize: '13px', background: 'transparent', color: theme.text,
+                            }}
+                        />
+                        {this.state.filter !== '' && (
+                            <a href="javascript:;" onClick={() => this.setState({ filter: '' })} style={{ opacity: 0.5 }}>
+                                <img src={getIconUrl('x.svg')} style={{ width: '14px', height: '14px' }} />
+                            </a>
+                        )}
+                    </div>
+
+                    {/* Filter toggle */}
+                    <div className={css.flexRow} style={{
+                        background: theme.hoverBg, border: '1px solid ' + theme.border,
+                        borderRadius: theme.radiusSm, padding: '2px',
+                    }}>
+                        <a href="javascript:;" onClick={() => this.setState({ webuiOnly: false })}
+                            style={toggleStyle(!this.state.webuiOnly)}>{i18n.allPackages}</a>
+                        <a href="javascript:;" onClick={() => this.setState({ webuiOnly: true })}
+                            style={toggleStyle(this.state.webuiOnly)}>{i18n.webuiOnly}</a>
+                    </div>
+
+                    <button onClick={() => this.refreshList()} style={iconBtnStyle} title={i18n.refresh}>
+                        <img src={getIconUrl('refresh-cw.svg')} style={{ width: '18px', height: '18px' }} />
+                    </button>
+                </div>
+
+                {/* Toolbar */}
+                <div className={css.flexRow} style={{
+                    alignItems: 'center', gap: '8px', padding: '10px 16px',
+                    background: theme.cardBg, borderBottom: '1px solid ' + theme.border,
+                    flexWrap: 'wrap',
+                }}>
+                    <button onClick={() => this.install()} style={primaryBtnStyle} disabled={busy}>
+                        <img src={getIconUrl('download.svg')} style={btnIcon} />{i18n.install}
+                    </button>
+                    <button onClick={() => this.showCreatePackage()} style={secondaryBtnStyle} disabled={busy}>
+                        <img src={getIconUrl('plus.svg')} style={btnIcon} />{i18n.createPackage}
+                    </button>
+                    <span style={{ width: '1px', height: '20px', background: theme.border, margin: '0 4px' }} />
+                    <button onClick={() => this.exportPackagesInstallation()} style={ghostBtnStyle} disabled={busy} title={i18n.exportInstallation}>
+                        <img src={getIconUrl('upload.svg')} style={btnIcon} />{i18n.exportInstallation}
+                    </button>
+                    <button onClick={() => this.importPackagesInstallation()} style={ghostBtnStyle} disabled={busy} title={i18n.importInstallation}>
+                        <img src={getIconUrl('download-cloud.svg')} style={btnIcon} />{i18n.importInstallation}
+                    </button>
+                    <span style={{ width: '1px', height: '20px', background: theme.border, margin: '0 4px' }} />
+                    <button onClick={() => this.upgradeCorePackages()} style={ghostBtnStyle} disabled={busy} title={i18n.upgradeCorePackages}>
+                        <img src={getIconUrl('zap.svg')} style={btnIcon} />{i18n.upgradeCorePackages}
+                    </button>
+                    <button onClick={() => this.updatePackageIndex()} style={ghostBtnStyle} disabled={busy} title={i18n.updatePackageIndex}>
+                        <img src={getIconUrl('database.svg')} style={btnIcon} />{i18n.updatePackageIndex}
+                    </button>
+                    <button onClick={() => this.cleanPackageInstallCache()} style={ghostBtnStyle} disabled={busy} title={i18n.cleanPackageInstallCache}>
+                        <img src={getIconUrl('trash.svg')} style={btnIcon} />{i18n.cleanPackageInstallCache}
+                    </button>
+                    <span style={{ flexGrow: 1 }} />
+                    <button onClick={() => this.openNotebook()} style={ghostBtnStyle} disabled={busy} title={i18n.openNotebook}>
+                        <img src={getIconUrl('book-open.svg')} style={btnIcon} />{i18n.openNotebook}
+                    </button>
+                </div>
+
+                {/* Count bar */}
+                <div style={{
+                    padding: '8px 16px', fontSize: '12px', color: theme.textMuted,
+                    borderBottom: '1px solid ' + theme.border, background: theme.pageBg,
+                }}>
+                    {i18n.showing} <strong style={{ color: theme.text }}>{filtered.length}</strong> {i18n.packages}
+                    {this.state.filter !== '' && `  ·  "${this.state.filter}"`}
+                </div>
+
+                {/* Package grid */}
+                <div style={{ flexGrow: 1, overflow: 'auto', padding: '10px' }}>
+                    {filtered.length === 0 ? (
+                        <div style={{
+                            display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
+                            height: '100%', color: theme.textFaint, gap: '12px',
+                        }}>
+                            <img src={getIconUrl('package.svg')} style={{ width: '48px', height: '48px', opacity: 0.3 }} />
+                            <div style={{ fontSize: '14px' }}>{i18n.noPackages}</div>
+                        </div>
+                    ) : (
+                        <div className={css.flexRow} style={{ flexWrap: 'wrap', alignItems: 'flex-start' }}>
+                            {filtered.map(pkg => (
+                                <PackageCard
+                                    key={pkg.name}
+                                    pkg={pkg}
+                                    onLaunch={() => startWebuiForPackage(pkg.name)}
+                                    onUpgrade={() => this.upgrade(pkg.name)}
+                                    onUninstall={() => this.uninstall(pkg.name)}
+                                />
+                            ))}
+                        </div>
+                    )}
+                </div>
+
+                {/* Status bar */}
+                <div className={css.flexRow} style={{
+                    alignItems: 'center', gap: '8px', padding: '8px 16px',
+                    background: theme.cardBg, borderTop: '1px solid ' + theme.border,
+                    fontSize: '12px',
+                }}>
+                    <div style={{
+                        width: '8px', height: '8px', borderRadius: '50%',
+                        background: this.state.statusKind === 'error' ? theme.danger
+                            : busy ? theme.warning : theme.success,
+                    }} />
+                    <div style={{ color: this.state.statusKind === 'error' ? theme.danger : theme.textMuted }}>
+                        {this.state.statusText}
+                    </div>
+                </div>
+            </div>
+        )
+    }
+}
+
+// ---- Shared style helpers ----
+const textInputStyle: React.CSSProperties = {
+    width: '100%', boxSizing: 'border-box', padding: '6px 8px',
+    border: '1px solid ' + theme.borderStrong, borderRadius: theme.radiusSm,
+    fontSize: '13px', outline: 'none',
+} as any
+
+const formLabelStyle: React.CSSProperties = {
+    fontSize: '12px', color: theme.textMuted, marginTop: '8px', marginBottom: '4px', fontWeight: 600,
+}
+
+const toggleStyle = (active: boolean): React.CSSProperties => ({
+    padding: '4px 12px', fontSize: '12px', fontWeight: 600,
+    background: active ? theme.primary : 'transparent',
+    color: active ? '#fff' : theme.textMuted,
+    borderRadius: theme.radiusSm, border: 'none', cursor: 'pointer',
+    textDecoration: 'none',
+})
+
+const primaryBtnStyle: React.CSSProperties = {
+    display: 'inline-flex', alignItems: 'center', gap: '6px',
+    background: theme.primary, color: '#fff', border: 'none',
+    borderRadius: theme.radiusSm, padding: '7px 14px',
+    fontSize: '13px', fontWeight: 600, cursor: 'pointer',
+}
+
+const secondaryBtnStyle: React.CSSProperties = {
+    display: 'inline-flex', alignItems: 'center', gap: '6px',
+    background: '#fff', color: theme.primary,
+    border: '1px solid ' + theme.primary,
+    borderRadius: theme.radiusSm, padding: '6px 14px',
+    fontSize: '13px', fontWeight: 600, cursor: 'pointer',
+}
+
+const ghostBtnStyle: React.CSSProperties = {
+    display: 'inline-flex', alignItems: 'center', gap: '6px',
+    background: 'transparent', color: theme.textMuted,
+    border: '1px solid transparent',
+    borderRadius: theme.radiusSm, padding: '6px 10px',
+    fontSize: '12px', fontWeight: 500, cursor: 'pointer',
+}
+
+const iconBtnStyle: React.CSSProperties = {
+    display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+    background: 'transparent', border: '1px solid ' + theme.border,
+    borderRadius: theme.radiusSm, padding: '6px', cursor: 'pointer',
+    width: '34px', height: '34px',
+}
+
+// ---------------------------------------------------------------------------
+// Entry
+// ---------------------------------------------------------------------------
+export let config: {
+    startupExecuteFunction?: Record<string, { once: boolean, module: string, functionName: string, arguments?: any[] }>,
+    mobileMode?: boolean
+} = {}
+
+export let webuiStartupExecuteFunction = {
+    async add(id: string, functionInfo: { once: boolean, module: string, functionName: string, arguments?: any[] }) {
+        config = await GetPersistentConfig(__name__)
+        config.startupExecuteFunction = config.startupExecuteFunction ?? {}
+        config.startupExecuteFunction[id] = functionInfo
+        await SavePersistentConfig(__name__, config)
+    },
+    async delete(id: string) {
+        config = await GetPersistentConfig(__name__)
+        config.startupExecuteFunction = config.startupExecuteFunction ?? {}
+        delete config.startupExecuteFunction[id]
+        await SavePersistentConfig(__name__, config)
+    },
+    async get(id: string) {
+        config = await GetPersistentConfig(__name__)
+        return config.startupExecuteFunction?.[id]
+    },
+    async iter() {
+        config = await GetPersistentConfig(__name__)
+        config.startupExecuteFunction = config.startupExecuteFunction ?? {}
+        return Object.entries(config.startupExecuteFunction)
+    }
+}
+
+export async function main(cmd: string) {
+    if (cmd == 'webui') {
+        useDeviceWidth()
+        config = await GetPersistentConfig(__name__)
+        ensureRootWindowContainer()
+        if (config.mobileMode == undefined) {
+            let windowWidth = (await (await rootWindowGroup.waitValid()).container.waitValid()).offsetWidth
+            config.mobileMode = windowWidth < 800
+        }
+        if (config.mobileMode) {
+            let setMobileDefaultFullScreenName = __name__ + '.setMobileDefaultFullScreen'
+            if (openNewWindowPipeline.arr().find(t1 => t1.name == setMobileDefaultFullScreenName) == undefined) {
+                openNewWindowPipeline.arr().push({
+                    name: setMobileDefaultFullScreenName, handler: async (context) => {
+                        (await context.result!.windowRef.waitValid() as DefaultWorkspaceWindowComponent).setMaximized(true)
+                    }
+                })
+            }
+        }
+        openNewWindow(<PackagePanel />, { title: i18n.packageManager, layoutHint: __name__ + '.PackagePanel', windowOptions: { closeIcon: null } })
+        for (let t1 of await webuiStartupExecuteFunction.iter()) {
+            import(t1[1].module).then(mod => mod[t1[1].functionName](...(t1[1].arguments ?? []))).catch(() => { })
+            if (t1[1].once) {
+                await webuiStartupExecuteFunction.delete(t1[0])
+            }
+        }
+    }
+}

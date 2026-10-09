@@ -1,0 +1,39 @@
+{
+    "name": "partic2/packageManager2",
+    "loaders": [
+        {
+            "name": "copyFiles",
+            "include": [
+                "assets/**/*"
+            ]
+        },
+        {
+            "name": "typescript"
+        }
+    ],
+    "description": "",
+    "clean":{
+        "include": [
+            "**/*.js",
+            "assets/**/*"
+        ],
+        "excludeRegexp": [
+            "^data/"
+        ]
+    },
+    "extra": {
+        "partic2/packageManager/registry": {
+            "webui": {
+                "entry": "partic2/packageManager2/webui",
+                "label": "partic2/packageManager2"
+            },
+            "dependencies": [],
+            "repositories": {
+                "partic2": [
+                    "https://gitee.com/partic/pxseed-${subname}.git",
+                    "https://github.com/partic2/pxseed-${subname}.git"
+                ]
+            }
+        }
+    }
+}

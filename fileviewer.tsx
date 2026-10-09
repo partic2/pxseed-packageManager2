@@ -1,0 +1,1140 @@
+import * as React from 'preact'
+import { SimpleFileSystem } from 'partic2/CodeRunner/JsEnviron'
+import { ReactRefEx, css } from 'partic2/pComponentUi/domui'
+import { requirejs, throwIfAbortError } from 'partic2/jsutils1/base'
+import { path, selectFile, RequestDownload } from 'partic2/jsutils1/webutils'
+import { alert, confirm, prompt } from 'partic2/pComponentUi/window'
+import { TextEditor } from 'partic2/pComponentUi/texteditor'
+import { SimpleReactForm1, ValueCheckBox } from 'partic2/pComponentUi/input'
+import { getIconUrl } from 'partic2/pxseedMedia1/index1'
+import { openNewWindow } from 'partic2/pComponentUi/workspace'
+import { utf8conv } from 'partic2/CodeRunner/jsutils2'
+
+export var __name__ = requirejs.getLocalRequireModule(require)
+
+// ---------------------------------------------------------------------------
+// i18n
+// ---------------------------------------------------------------------------
+let i18n = {
+    fileExplorer: 'File Explorer',
+    searchPlaceholder: 'Search files...',
+    newFile: 'New',
+    rename: 'Rename',
+    delete: 'Delete',
+    upload: 'Upload',
+    copy: 'Copy',
+    cut: 'Cut',
+    paste: 'Paste',
+    refresh: 'Refresh',
+    back: 'Back',
+    name: 'Name',
+    size: 'Size',
+    modified: 'Modified',
+    type: 'Type',
+    actions: 'Actions',
+    folder: 'Folder',
+    file: 'File',
+    confirmDelete: 'Delete selected item(s)?',
+    noHandler: 'No handler registered for this file type.',
+    openWith: 'Open with...',
+    view: 'View',
+    empty: 'This folder is empty.',
+    root: 'Root',
+    open: 'Open',
+    download: 'Download',
+    newFileItem: 'New File',
+    newFolderItem: 'New Folder',
+    selectAll: 'Select All',
+    copyPath: 'Copy Path',
+}
+
+// ---------------------------------------------------------------------------
+// File handler registry (dynamic open-method registration)
+// ---------------------------------------------------------------------------
+export interface FileHandlerContext {
+    fs: SimpleFileSystem
+}
+
+export abstract class FileHandler {
+    /** Human readable handler title, e.g. "Text Editor" */
+    title: string = ''
+    /** File extensions this handler accepts, e.g. ['.txt', '.md']. Use ['*'] for catch-all. */
+    extension: string[] = []
+    /** Optional priority; higher wins when multiple handlers match. Default 0. */
+    priority: number = 0
+    /** Return true to force-match regardless of extension. */
+    match?: (filePath: string) => boolean
+    /** Open the file at the given path. */
+    abstract open(ctx: FileHandlerContext, filePath: string): Promise<void>
+}
+
+class FileHandlerRegistry {
+    handlers: FileHandler[] = []
+    register(handler: FileHandler) {
+        this.handlers.push(handler)
+    }
+    unregister(handler: FileHandler) {
+        let i = this.handlers.indexOf(handler)
+        if (i >= 0) this.handlers.splice(i, 1)
+    }
+    /** Find the best matching handler for a file path. */
+    findHandler(filePath: string): FileHandler | null {
+        let best: { h: FileHandler; score: number } | null = null
+        let lower = filePath.toLowerCase()
+        for (let h of this.handlers) {
+            let score = -1
+            if (h.match && h.match(filePath)) {
+                score = 1000 + h.priority
+            } else {
+                for (let ext of h.extension) {
+                    let e = ext.toLowerCase()
+                    if (e === '*') {
+                        score = Math.max(score, 1 + h.priority)
+                    } else if (lower.endsWith(e)) {
+                        // Prefer longer (more specific) extensions
+                        score = Math.max(score, 100 + e.length + h.priority)
+                    }
+                }
+            }
+            if (score >= 0 && (best == null || score > best.score)) {
+                best = { h, score }
+            }
+        }
+        return best?.h ?? null
+    }
+    /** Return all handlers that match, sorted by score desc. */
+    findAllHandlers(filePath: string): FileHandler[] {
+        let lower = filePath.toLowerCase()
+        let scored: { h: FileHandler; score: number }[] = []
+        for (let h of this.handlers) {
+            let score = -1
+            if (h.match && h.match(filePath)) {
+                score = 1000 + h.priority
+            } else {
+                for (let ext of h.extension) {
+                    let e = ext.toLowerCase()
+                    if (e === '*') score = Math.max(score, 1 + h.priority)
+                    else if (lower.endsWith(e)) score = Math.max(score, 100 + e.length + h.priority)
+                }
+            }
+            if (score >= 0) scored.push({ h, score })
+        }
+        scored.sort((a, b) => b.score - a.score)
+        return scored.map(s => s.h)
+    }
+}
+
+export let fileHandlerRegistry = new FileHandlerRegistry()
+
+// ---------------------------------------------------------------------------
+// Theme (shared with webui.tsx look & feel)
+// ---------------------------------------------------------------------------
+const theme = {
+    pageBg: '#f1f5f9',
+    cardBg: '#ffffff',
+    border: '#e2e8f0',
+    borderStrong: '#cbd5e1',
+    text: '#0f172a',
+    textMuted: '#64748b',
+    textFaint: '#94a3b8',
+    primary: '#2563eb',
+    primarySoft: '#dbeafe',
+    danger: '#dc2626',
+    dangerSoft: '#fee2e2',
+    success: '#16a34a',
+    warning: '#d97706',
+    hoverBg: '#f8fafc',
+    selectedBg: '#dbeafe',
+    radius: '10px',
+    radiusSm: '6px',
+}
+
+// ---------------------------------------------------------------------------
+// File type helpers
+// ---------------------------------------------------------------------------
+function getExt(name: string): string {
+    let i = name.lastIndexOf('.')
+    if (i < 0) return ''
+    return name.substring(i).toLowerCase()
+}
+
+function getFileKindIcon(name: string, type: 'dir' | 'file'): string {
+    if (type === 'dir') return getIconUrl('folder.svg')
+    let ext = getExt(name)
+    if (['.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.svg', '.ico'].includes(ext)) return getIconUrl('image.svg')
+    if (['.mp4', '.webm', '.avi', '.mov', '.mkv'].includes(ext)) return getIconUrl('film.svg')
+    if (['.mp3', '.wav', '.ogg', '.flac', '.m4a'].includes(ext)) return getIconUrl('music.svg')
+    if (['.txt', '.md', '.log', '.json', '.ts', '.tsx', '.js', '.jsx', '.css', '.html', '.xml', '.csv', '.py', '.java', '.c', '.cpp', '.go', '.rs', '.sh', '.bat'].includes(ext)) return getIconUrl('file-text.svg')
+    if (['.zip', '.rar', '.7z', '.tar', '.gz'].includes(ext)) return getIconUrl('archive.svg')
+    if (['.pdf'].includes(ext)) return getIconUrl('file-text.svg')
+    return getIconUrl('file.svg')
+}
+
+function formatSize(bytes: number): string {
+    if (bytes < 1024) return bytes + ' B'
+    if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB'
+    if (bytes < 1024 * 1024 * 1024) return (bytes / (1024 * 1024)).toFixed(1) + ' MB'
+    return (bytes / (1024 * 1024 * 1024)).toFixed(1) + ' GB'
+}
+
+function formatDate(d: Date): string {
+    let pad = (n: number) => n < 10 ? '0' + n : '' + n
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
+
+// ---------------------------------------------------------------------------
+// Default handlers
+// ---------------------------------------------------------------------------
+class TextFileHandler extends FileHandler {
+    title = 'Text Editor'
+    extension = ['.txt', '.md', '.log', '.json', '.ts', '.tsx', '.js', '.jsx', '.css', '.html', '.xml', '.csv', '.py', '.java', '.c', '.cpp', '.h', '.go', '.rs', '.sh', '.bat', '.yml', '.yaml', '.toml', '.ini', '.conf']
+    async open(ctx: FileHandlerContext, filePath: string) {
+        let data = await ctx.fs.readAll(filePath)
+        let text = data != null ? new TextDecoder().decode(data) : ''
+        let rref = { editor: new ReactRefEx<TextEditor>() }
+        let doSave = async () => {
+            await ctx.fs.writeAll(filePath, utf8conv((await rref.editor.waitValid()).getPlainText()))
+        }
+        await openNewWindow(
+            <div className={css.flexColumn} style={{ height: '100%' }}>
+                <div className={css.flexRow} style={{ padding: '6px 10px', borderBottom: '1px solid ' + theme.border, background: theme.cardBg, gap: '10px' }}>
+                    <a href="javascript:;" onClick={() => doSave()} style={{ fontWeight: 600, color: theme.primary }}>Save</a>
+                    <span style={{ color: theme.textMuted, fontSize: '12px' }}>{filePath}</span>
+                </div>
+                <TextEditor ref={rref.editor} divClass={[css.simpleCard]} divStyle={{ flexGrow: 1, overflow: 'auto', minHeight: 0 }} />
+            </div>,
+            { title: 'Text: ' + filePath.substring(filePath.lastIndexOf('/') + 1) }
+        )
+        ;(await rref.editor.waitValid()).setPlainText(text)
+    }
+}
+
+class ImageFileHandler extends FileHandler {
+    title = 'Image Viewer'
+    extension = ['.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.svg', '.ico']
+    async open(ctx: FileHandlerContext, filePath: string) {
+        let data = await ctx.fs.readAll(filePath)
+        if (data == null) return
+        let url = URL.createObjectURL(new Blob([data]))
+        await openNewWindow(
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%', background: '#000', overflow: 'auto' }}>
+                <img src={url} style={{ maxWidth: '100%', maxHeight: '100%' }} />
+            </div>,
+            { title: 'Image: ' + filePath.substring(filePath.lastIndexOf('/') + 1) }
+        )
+    }
+}
+
+class MediaFileHandler extends FileHandler {
+    title = 'Media Player'
+    extension = ['.mp4', '.webm', '.avi', '.mov', '.mkv', '.mp3', '.wav', '.ogg', '.flac', '.m4a']
+    async open(ctx: FileHandlerContext, filePath: string) {
+        let data = await ctx.fs.readAll(filePath)
+        if (data == null) return
+        let url = URL.createObjectURL(new Blob([data]))
+        let ext = getExt(filePath)
+        let isVideo = ['.mp4', '.webm', '.avi', '.mov', '.mkv'].includes(ext)
+        await openNewWindow(
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%', background: '#000' }}>
+                {isVideo
+                    ? <video src={url} controls autoPlay style={{ maxWidth: '100%', maxHeight: '100%' }} />
+                    : <audio src={url} controls autoPlay />}
+            </div>,
+            { title: 'Media: ' + filePath.substring(filePath.lastIndexOf('/') + 1) }
+        )
+    }
+}
+
+class DownloadFileHandler extends FileHandler {
+    title = 'Download'
+    extension = ['*']
+    priority = -100
+    async open(ctx: FileHandlerContext, filePath: string) {
+        let data = await ctx.fs.readAll(filePath)
+        if (data == null) return
+        let name = filePath.substring(filePath.lastIndexOf('/') + 1)
+        RequestDownload(data, name)
+    }
+}
+
+// Register built-in default handlers
+fileHandlerRegistry.register(new TextFileHandler())
+fileHandlerRegistry.register(new ImageFileHandler())
+fileHandlerRegistry.register(new MediaFileHandler())
+fileHandlerRegistry.register(new DownloadFileHandler())
+
+// ---------------------------------------------------------------------------
+// FileExplorer (the explorer)
+// ---------------------------------------------------------------------------
+interface FileExplorerState {
+    currPath: string
+    children: { name: string; type: 'dir' | 'file' }[]
+    selected: Set<string>
+    filter: string
+    sortBy: 'name' | 'size' | 'mtime'
+    sortAsc: boolean
+    statusText: string
+    contextMenu: { x: number; y: number; targetPath?: string; targetType?: 'dir' | 'file' } | null
+    sizeWidth: number
+    modifiedWidth: number
+    renamingPath: string | null
+}
+
+export class FileExplorer extends React.Component<{ fs: SimpleFileSystem; initPath?: string; title?: string }, FileExplorerState> {
+    rref = {
+        filterInput: new ReactRefEx<HTMLInputElement>(),
+    }
+    clipboard = { paths: [] as string[], mode: 'copy' as 'copy' | 'cut' }
+    history: string[] = []
+    lastClickedPath: string | null = null
+    filterFocused = false
+    filterBlurTime = 0
+    resizing: { col: 'size' | 'modified'; startX: number; startWidth: number } | null = null
+
+    startResize(col: 'size' | 'modified', ev: any) {
+        ev.preventDefault()
+        ev.stopPropagation()
+        let startWidth = col === 'size' ? this.state.sizeWidth : this.state.modifiedWidth
+        this.resizing = { col, startX: ev.clientX, startWidth }
+        let onMove = (e: PointerEvent) => {
+            if (!this.resizing) return
+            let delta = e.clientX - this.resizing.startX
+            let w = Math.max(40, this.resizing.startWidth + delta)
+            if (this.resizing.col === 'size') this.setState({ sizeWidth: w })
+            else this.setState({ modifiedWidth: w })
+        }
+        let onUp = () => {
+            this.resizing = null
+            document.removeEventListener('pointermove', onMove)
+            document.removeEventListener('pointerup', onUp)
+        }
+        document.addEventListener('pointermove', onMove)
+        document.addEventListener('pointerup', onUp)
+    }
+
+    constructor(props: any, ctx: any) {
+        super(props, ctx)
+        this.setState({
+            currPath: '',
+            children: [],
+            selected: new Set(),
+            filter: '',
+            sortBy: 'name',
+            sortAsc: true,
+            statusText: '',
+            contextMenu: null,
+            sizeWidth: 90,
+            modifiedWidth: 150,
+            renamingPath: null,
+        })
+    }
+
+    get fs() { return this.props.fs }
+
+    async componentDidMount() {
+        try {
+            await this.openPath(this.props.initPath ?? '')
+        } catch (err: any) {
+            throwIfAbortError(err)
+        }
+    }
+
+    // ---- Navigation -------------------------------------------------------
+    protected getParentPath(p: string): string {
+        let i = p.lastIndexOf('/')
+        if (i < 0) return ''
+        return p.substring(0, i)
+    }
+
+    async openPath(p: string, opts?: { noHistory?: boolean }) {
+        let ft = await this.fs.filetype(p)
+        if (ft === 'file') {
+            await this.openFile(p)
+            return
+        }
+        if (ft !== 'dir') {
+            p = ''
+        }
+        let children: { name: string; type: 'dir' | 'file' }[] = []
+        try {
+            children = await this.fs.listdir(p)
+        } catch (err: any) {
+            throwIfAbortError(err)
+        }
+        if (opts?.noHistory !== true) {
+            if (this.history[this.history.length - 1] !== this.state.currPath && this.state.currPath !== p) {
+                this.history.push(this.state.currPath)
+                if (this.history.length > 50) this.history.shift()
+            }
+        }
+        let restoreFocus = this.filterFocused || (this.filterBlurTime > 0 && Date.now() - this.filterBlurTime < 600)
+        this.setState({ currPath: p, children, selected: new Set(), filter: '' }, () => {
+            if (restoreFocus) {
+                requestAnimationFrame(() => this.rref.filterInput.current?.focus())
+            }
+        })
+        this.lastClickedPath = null
+    }
+
+    async goBack() {
+        let prev = this.history.pop()
+        if (prev != null) await this.openPath(prev, { noHistory: true })
+    }
+
+    // ---- File open with dynamic handler ----------------------------------
+    async openFile(filePath: string) {
+        let handlers = fileHandlerRegistry.findAllHandlers(filePath)
+        if (handlers.length === 0) {
+            await alert(i18n.noHandler)
+            return
+        }
+        // If only one handler (or the top one is the only real one besides download), open directly
+        let nonCatchAll = handlers.filter(h => !h.extension.includes('*'))
+        if (nonCatchAll.length <= 1) {
+            try {
+                await handlers[0].open({ fs: this.fs }, filePath)
+            } catch (err: any) {
+                throwIfAbortError(err)
+                alert('Open failed: ' + err.message)
+            }
+            return
+        }
+        // Multiple handlers: let user choose
+        let chosen = await this.pickHandler(handlers)
+        if (chosen != null) {
+            try {
+                await chosen.open({ fs: this.fs }, filePath)
+            } catch (err: any) {
+                throwIfAbortError(err)
+                alert('Open failed: ' + err.message)
+            }
+        }
+    }
+
+    async pickHandler(handlers: FileHandler[]): Promise<FileHandler | null> {
+        return new Promise(async (resolve) => {
+            let dlg = await prompt(
+                <div className={css.flexColumn} style={{ gap: '6px', minWidth: '280px' }}>
+                    {handlers.map((h, i) => (
+                        <a key={i} href="javascript:;" onClick={() => { resolve(h); dlg.close() }}
+                            className={css.simpleCard} style={{ padding: '8px 12px', display: 'block', textDecoration: 'none', color: theme.text }}>
+                            {h.title} <span style={{ color: theme.textFaint, fontSize: '11px' }}>({h.extension.join(', ')})</span>
+                        </a>
+                    ))}
+                </div>,
+                i18n.openWith
+            )
+            if ((await dlg.response.get()) === 'cancel') {
+                dlg.close()
+                resolve(null)
+            }
+        })
+    }
+
+    // ---- Actions ----------------------------------------------------------
+    async doRefresh() { await this.openPath(this.state.currPath, { noHistory: true }) }
+
+    async doNew() {
+        let form1 = new ReactRefEx<SimpleReactForm1>()
+        let dlg = await prompt(
+            <div><SimpleReactForm1 ref={form1}>
+                {form1 => <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', minWidth: '280px' }}>
+                    <div className={css.flexRow} style={{ alignItems: 'center', gap: '8px' }}>
+                        <ValueCheckBox ref={form1.getRefForInput('isDir')} /> <span>Directory</span>
+                    </div>
+                    <div>Name:</div>
+                    <input type="text" ref={form1.getRefForInput('name')} style={{ width: '100%', boxSizing: 'border-box', padding: '6px' }} />
+                </div>}
+            </SimpleReactForm1></div>,
+            i18n.newFile
+        )
+        ;(await form1.waitValid()).value = { isDir: false, name: 'untitled' }
+        if (await dlg.response.get() === 'ok') {
+            let { isDir, name } = (await form1.waitValid()).value
+            let full = path.join(this.state.currPath, name)
+            if (isDir) await this.fs.mkdir(full)
+            else await this.fs.writeAll(full, new Uint8Array(0))
+            await this.doRefresh()
+        }
+        dlg.close()
+    }
+
+    doRename() {
+        if (this.state.selected.size === 0) { return }
+        let target = Array.from(this.state.selected)[0]
+        this.setState({ renamingPath: target })
+    }
+
+    async commitRename(oldPath: string, newName: string) {
+        this.setState({ renamingPath: null })
+        let oldName = oldPath.substring(oldPath.lastIndexOf('/') + 1)
+        newName = newName.trim()
+        if (!newName || newName === oldName) return
+        try {
+            await this.fs.rename(oldPath, path.join(this.state.currPath, newName))
+            await this.doRefresh()
+        } catch (err: any) {
+            throwIfAbortError(err)
+            alert('Rename failed: ' + err.message)
+        }
+    }
+
+    async doDelete() {
+        if (this.state.selected.size === 0) { await alert('No file selected'); return }
+        if ((await confirm(`${i18n.confirmDelete} (${this.state.selected.size})`)) !== 'ok') return
+        for (let p of this.state.selected) {
+            await this.fs.delete2(p)
+        }
+        await this.doRefresh()
+    }
+
+    async doUpload() {
+        let selected = await selectFile()
+        if (selected != null) {
+            for (let i = 0; i < selected.length; i++) {
+                let data = await selected.item(i)!.arrayBuffer()
+                let name = selected.item(i)!.name
+                await this.fs.writeAll(path.join(this.state.currPath, name), new Uint8Array(data!))
+            }
+        }
+        await this.doRefresh()
+    }
+
+    doCopy() {
+        this.clipboard.paths = Array.from(this.state.selected)
+        this.clipboard.mode = 'copy'
+    }
+    doCut() {
+        this.clipboard.paths = Array.from(this.state.selected)
+        this.clipboard.mode = 'cut'
+    }
+    async doPaste() {
+        for (let src of this.clipboard.paths) {
+            let name = src.substring(src.lastIndexOf('/') + 1)
+            let dst = path.join(this.state.currPath, name)
+            if (dst === src) dst = dst + '_Copy'
+            if (this.clipboard.mode === 'cut') {
+                await this.fs.rename(src, dst)
+            } else {
+                let ft = await this.fs.filetype(src)
+                if (ft === 'dir') {
+                    // Simple recursive copy via read/write tree
+                    await this.copyDir(src, dst)
+                } else {
+                    let data = await this.fs.readAll(src)
+                    if (data != null) await this.fs.writeAll(dst, data)
+                }
+            }
+        }
+        if (this.clipboard.mode === 'cut') this.clipboard.paths = []
+        await this.doRefresh()
+    }
+
+    protected async copyDir(src: string, dst: string) {
+        await this.fs.mkdir(dst)
+        let children = await this.fs.listdir(src)
+        for (let c of children) {
+            let s = path.join(src, c.name)
+            let d = path.join(dst, c.name)
+            if (c.type === 'dir') await this.copyDir(s, d)
+            else {
+                let data = await this.fs.readAll(s)
+                if (data != null) await this.fs.writeAll(d, data)
+            }
+        }
+    }
+
+    // ---- Context menu -----------------------------------------------------
+    closeContextMenu() {
+        if (this.state.contextMenu != null) this.setState({ contextMenu: null })
+    }
+
+    showItemContextMenu(targetPath: string, targetType: 'dir' | 'file', ev: any) {
+        ev.preventDefault()
+        ev.stopPropagation()
+        // Select the item if not already selected
+        if (!this.state.selected.has(targetPath)) {
+            this.onSelect(targetPath, false)
+        }
+        this.setState({
+            contextMenu: { x: ev.clientX, y: ev.clientY, targetPath, targetType },
+        })
+    }
+
+    showDirectoryMenu(x: number, y: number) {
+        this.setState({
+            contextMenu: { x, y },
+        })
+    }
+
+    showEmptyContextMenu(ev: any) {
+        ev.preventDefault()
+        this.showDirectoryMenu(ev.clientX, ev.clientY)
+    }
+
+    async doNewFile() {
+        let input = new ReactRefEx<HTMLInputElement>()
+        let dlg = await prompt(
+            <input type="text" ref={input} style={{ width: '100%', boxSizing: 'border-box', padding: '6px' }} />,
+            i18n.newFileItem
+        )
+        ;(await input.waitValid()).value = 'untitled'
+        if (await dlg.response.get() === 'ok') {
+            let name = (await input.waitValid()).value
+            if (name) {
+                await this.fs.writeAll(path.join(this.state.currPath, name), new Uint8Array(0))
+                await this.doRefresh()
+            }
+        }
+        dlg.close()
+    }
+
+    async doNewFolder() {
+        let input = new ReactRefEx<HTMLInputElement>()
+        let dlg = await prompt(
+            <input type="text" ref={input} style={{ width: '100%', boxSizing: 'border-box', padding: '6px' }} />,
+            i18n.newFolderItem
+        )
+        ;(await input.waitValid()).value = 'newfolder'
+        if (await dlg.response.get() === 'ok') {
+            let name = (await input.waitValid()).value
+            if (name) {
+                await this.fs.mkdir(path.join(this.state.currPath, name))
+                await this.doRefresh()
+            }
+        }
+        dlg.close()
+    }
+
+    async doDownload(filePath: string) {
+        let data = await this.fs.readAll(filePath)
+        if (data == null) return
+        let name = filePath.substring(filePath.lastIndexOf('/') + 1)
+        RequestDownload(data, name)
+    }
+
+    doSelectAll() {
+        let sel = new Set<string>()
+        for (let c of this.state.children) {
+            sel.add(path.join(this.state.currPath, c.name))
+        }
+        this.setState({ selected: sel })
+    }
+
+    async doCopyPath(filePath: string) {
+        try {
+            if (navigator.clipboard?.writeText) {
+                await navigator.clipboard.writeText(filePath)
+            } else {
+                let ta = document.createElement('textarea')
+                ta.value = filePath
+                ta.style.position = 'fixed'
+                ta.style.left = '-9999px'
+                document.body.appendChild(ta)
+                ta.select()
+                try { document.execCommand('copy') } catch { }
+                document.body.removeChild(ta)
+            }
+        } catch { }
+    }
+
+    // ---- Selection --------------------------------------------------------
+    onSelect(filePath: string, multi: boolean) {
+        let sel = new Set(this.state.selected)
+        if (multi) {
+            if (sel.has(filePath)) sel.delete(filePath); else sel.add(filePath)
+        } else {
+            sel.clear()
+            sel.add(filePath)
+        }
+        this.setState({ selected: sel })
+    }
+
+    onItemClick(filePath: string, ev: any) {
+        let ctrl = ev.ctrlKey || ev.metaKey
+        let shift = ev.shiftKey
+
+        if (shift && this.lastClickedPath != null) {
+            // Range select between lastClickedPath and filePath (based on current visible order)
+            let visible = this.sortedChildren().map(c => path.join(this.state.currPath, c.name))
+            let anchorIdx = visible.indexOf(this.lastClickedPath)
+            let targetIdx = visible.indexOf(filePath)
+            if (anchorIdx >= 0 && targetIdx >= 0) {
+                let [start, end] = anchorIdx < targetIdx ? [anchorIdx, targetIdx] : [targetIdx, anchorIdx]
+                let range = visible.slice(start, end + 1)
+                let sel = ctrl ? new Set(this.state.selected) : new Set<string>()
+                for (let p of range) sel.add(p)
+                this.setState({ selected: sel })
+                return
+            }
+        }
+
+        this.lastClickedPath = filePath
+        this.onSelect(filePath, ctrl)
+    }
+
+    // ---- Sorting ----------------------------------------------------------
+    setSort(by: FileExplorerState['sortBy']) {
+        if (this.state.sortBy === by) {
+            this.setState({ sortAsc: !this.state.sortAsc })
+        } else {
+            this.setState({ sortBy: by, sortAsc: true })
+        }
+    }
+
+    sortedChildren(): { name: string; type: 'dir' | 'file' }[] {
+        let list = this.state.children.slice()
+        let kw = this.state.filter.trim().toLowerCase()
+        if (kw !== '') list = list.filter(c => c.name.toLowerCase().includes(kw))
+        list.sort((a, b) => {
+            // dirs first
+            if (a.type !== b.type) return a.type === 'dir' ? -1 : 1
+            let cmp = 0
+            if (this.state.sortBy === 'name') cmp = a.name.localeCompare(b.name)
+            else cmp = 0 // size/mtime require stat; fall back to name
+            return this.state.sortAsc ? cmp : -cmp
+        })
+        return list
+    }
+
+    // ---- Render -----------------------------------------------------------
+    renderBreadcrumb() {
+        let p = this.state.currPath
+        let parts = p === '' ? [] : p.split('/').filter(Boolean)
+        return (
+            <div className={css.flexRow} style={{ alignItems: 'center', gap: '2px', flexWrap: 'wrap', fontSize: '13px' }}>
+                <a href="javascript:;" onClick={() => this.openPath('')} style={crumbStyle}>{i18n.root}</a>
+                {parts.map((part, i) => {
+                    let subPath = '/' + parts.slice(0, i + 1).join('/')
+                    return [
+                        <span key={'sep' + i} style={{ color: theme.textFaint }}>/</span>,
+                        <a key={i} href="javascript:;" onClick={() => this.openPath(subPath)} style={crumbStyle}>{part}</a>,
+                    ]
+                })}
+            </div>
+        )
+    }
+
+    renderToolbar() {
+        let hasSel = this.state.selected.size > 0
+        return (
+            <div className={css.flexRow} style={{
+                alignItems: 'center', gap: '6px', padding: '8px 12px',
+                background: theme.cardBg, borderBottom: '1px solid ' + theme.border, flexWrap: 'wrap',
+            }}>
+                <button onClick={() => this.goBack()} style={toolBtn} disabled={this.history.length === 0} title={i18n.back}>
+                    <img src={getIconUrl('arrow-left.svg')} style={icon16} />
+                </button>
+                <button onClick={() => this.doRefresh()} style={toolBtn} title={i18n.refresh}>
+                    <img src={getIconUrl('refresh-cw.svg')} style={icon16} />
+                </button>
+                <span style={{ width: '1px', height: '20px', background: theme.border, margin: '0 4px' }} />
+                <button onClick={() => this.doNew()} style={toolBtnText}><img src={getIconUrl('plus.svg')} style={icon14} />{i18n.newFile}</button>
+                <button onClick={() => this.doUpload()} style={toolBtnText}><img src={getIconUrl('upload.svg')} style={icon14} />{i18n.upload}</button>
+                <span style={{ width: '1px', height: '20px', background: theme.border, margin: '0 4px' }} />
+                <button onClick={() => this.doRename()} style={toolBtnText} disabled={!hasSel}><img src={getIconUrl('edit-2.svg')} style={icon14} />{i18n.rename}</button>
+                <button onClick={() => this.doDelete()} style={{ ...toolBtnText, color: theme.danger }} disabled={!hasSel}><img src={getIconUrl('trash-2.svg')} style={icon14} />{i18n.delete}</button>
+                <span style={{ width: '1px', height: '20px', background: theme.border, margin: '0 4px' }} />
+                <button onClick={() => this.doCopy()} style={toolBtnText} disabled={!hasSel}><img src={getIconUrl('copy.svg')} style={icon14} />{i18n.copy}</button>
+                <button onClick={() => this.doCut()} style={toolBtnText} disabled={!hasSel}><img src={getIconUrl('scissors.svg')} style={icon14} />{i18n.cut}</button>
+                <button onClick={() => this.doPaste()} style={toolBtnText} disabled={this.clipboard.paths.length === 0}><img src={getIconUrl('clipboard.svg')} style={icon14} />{i18n.paste}</button>
+                <div style={{ flexGrow: 1 }} />
+                <button
+                    onClick={(e) => { let r = (e.currentTarget as HTMLElement).getBoundingClientRect(); this.showDirectoryMenu(r.left, r.bottom) }}
+                    style={toolBtn}
+                    title={i18n.actions}
+                >
+                    <img src={getIconUrl('more-vertical.svg')} style={icon16} />
+                </button>
+            </div>
+        )
+    }
+
+    renderHeaderRow() {
+        let arrow = (by: string) => this.state.sortBy === by ? (this.state.sortAsc ? ' ▲' : ' ▼') : ''
+        let sw = this.state.sizeWidth
+        let mw = this.state.modifiedWidth
+        return (
+            <div className={css.flexRow} style={{
+                padding: '6px 12px', borderBottom: '1px solid ' + theme.border,
+                background: theme.hoverBg, fontSize: '12px', color: theme.textMuted, fontWeight: 600,
+                userSelect: 'none', flexShrink: 0,
+            }} onContextMenu={(ev) => this.showEmptyContextMenu(ev)}>
+                <div style={{ flex: '1 0 150px', minWidth: '150px', cursor: 'pointer', boxSizing: 'border-box', borderRight: '1px solid ' + theme.border, paddingRight: '8px' }} onClick={() => this.setSort('name')}>{i18n.name}{arrow('name')}</div>
+                <div style={{ position: 'relative', width: sw + 'px', textAlign: 'right', boxSizing: 'border-box', borderRight: '1px solid ' + theme.border, paddingRight: '8px' }}>
+                    {i18n.size}
+                    <div onPointerDown={(e) => this.startResize('size', e)}
+                        onPointerOver={(e) => { (e.currentTarget.firstChild as HTMLElement).style.background = theme.primary }}
+                        onPointerOut={(e) => { (e.currentTarget.firstChild as HTMLElement).style.background = theme.borderStrong }}
+                        style={resizeHandleStyle} title={i18n.size}>
+                        <div style={resizeHandleInnerStyle} />
+                    </div>
+                </div>
+                <div style={{ position: 'relative', width: mw + 'px', boxSizing: 'border-box', paddingLeft: '8px' }}>
+                    {i18n.modified}
+                    <div onPointerDown={(e) => this.startResize('modified', e)}
+                        onPointerOver={(e) => { (e.currentTarget.firstChild as HTMLElement).style.background = theme.primary }}
+                        onPointerOut={(e) => { (e.currentTarget.firstChild as HTMLElement).style.background = theme.borderStrong }}
+                        style={resizeHandleStyle} title={i18n.modified}>
+                        <div style={resizeHandleInnerStyle} />
+                    </div>
+                </div>
+            </div>
+        )
+    }
+
+    renderFileItem(c: { name: string; type: 'dir' | 'file' }) {
+        let full = path.join(this.state.currPath, c.name)
+        let selected = this.state.selected.has(full)
+        let isParent = c.name === '..'
+        return (
+            <FileRow
+                key={full}
+                name={c.name}
+                type={c.type}
+                fullPath={full}
+                selected={selected}
+                fs={this.fs}
+                sizeWidth={this.state.sizeWidth}
+                modifiedWidth={this.state.modifiedWidth}
+                isRenaming={this.state.renamingPath === full}
+                onRenameCommit={(newName) => this.commitRename(full, newName)}
+                onRenameCancel={() => this.setState({ renamingPath: null })}
+                onClick={(ev) => { if (isParent) { this.openPath(this.getParentPath(this.state.currPath)) } else { this.onItemClick(full, ev) } }}
+                onOpen={() => this.openPath(isParent ? this.getParentPath(this.state.currPath) : full)}
+                onContextMenu={(ev) => { if (!isParent) { this.showItemContextMenu(full, c.type, ev) } }}
+            />
+        )
+    }
+
+    render() {
+        let list = this.sortedChildren()
+        let showParent = this.state.currPath !== ''
+        return (
+            <div className={css.flexColumn} style={{ height: '100%', background: theme.pageBg, color: theme.text, fontFamily: 'system-ui, -apple-system, Segoe UI, Arial, sans-serif' }}>
+                {/* Title bar */}
+                <div className={css.flexRow} style={{
+                    alignItems: 'center', padding: '10px 12px', gap: '10px',
+                    background: theme.cardBg, borderBottom: '1px solid ' + theme.border,
+                }}>
+                    <div style={{
+                        width: '28px', height: '28px', borderRadius: theme.radiusSm, background: theme.primary,
+                        display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0,
+                    }}>
+                        <img src={getIconUrl('folder.svg')} style={{ width: '18px', height: '18px', filter: 'brightness(0) invert(1)' }} />
+                    </div>
+                    <div style={{ fontSize: '15px', fontWeight: 700 }}>{this.props.title ?? i18n.fileExplorer}</div>
+                    <div style={{ flexGrow: 1 }} />
+                    <div className={css.flexRow} style={{
+                        alignItems: 'center', background: '#fff', border: '1px solid ' + theme.borderStrong,
+                        borderRadius: theme.radiusSm, padding: '0 8px', maxWidth: '300px', flex: '1 1 180px',
+                    }}>
+                        <img src={getIconUrl('search.svg')} style={{ width: '14px', height: '14px', opacity: 0.5 }} />
+                        <input
+                            ref={this.rref.filterInput}
+                            type="text"
+                            value={this.state.filter}
+                            onInput={(e: any) => this.setState({ filter: e.currentTarget.value })}
+                            onFocus={() => { this.filterFocused = true }}
+                            onBlur={() => { this.filterFocused = false; this.filterBlurTime = Date.now() }}
+                            placeholder={i18n.searchPlaceholder}
+                            style={{ border: 'none', outline: 'none', flexGrow: 1, padding: '6px 8px', fontSize: '12px', background: 'transparent' }}
+                        />
+                    </div>
+                </div>
+
+                {/* Breadcrumb */}
+                <div style={{ padding: '6px 12px', background: theme.cardBg, borderBottom: '1px solid ' + theme.border }}>
+                    {this.renderBreadcrumb()}
+                </div>
+
+                {this.renderToolbar()}
+
+                {/* File list (header sticky inside scroll container for horizontal alignment) */}
+                <div style={{ flexGrow: 1, overflow: 'auto', scrollbarGutter: 'stable' }} onContextMenu={(ev) => this.showEmptyContextMenu(ev)}>
+                    <div style={{ position: 'sticky', top: 0, zIndex: 2 }}>{this.renderHeaderRow()}</div>
+                    {showParent && this.renderFileItem({ name: '..', type: 'dir' })}
+                    {list.length === 0 && !showParent ? (
+                        <div style={{ padding: '40px', textAlign: 'center', color: theme.textFaint, fontSize: '13px' }}>{i18n.empty}</div>
+                    ) : (
+                        list.map(c => this.renderFileItem(c))
+                    )}
+                </div>
+
+                {/* Status bar */}
+                <div style={{
+                    padding: '6px 12px', fontSize: '11px', color: theme.textMuted,
+                    background: theme.cardBg, borderTop: '1px solid ' + theme.border,
+                }}>
+                    {list.length} items{this.state.selected.size > 0 ? ` · ${this.state.selected.size} selected` : ''}
+                    {this.clipboard.paths.length > 0 ? ` · clipboard: ${this.clipboard.paths.length} (${this.clipboard.mode})` : ''}
+                </div>
+
+                {/* Context menu */}
+                {this.renderContextMenu()}
+            </div>
+        )
+    }
+
+    renderContextMenu() {
+        let cm = this.state.contextMenu
+        if (cm == null) return null
+        let isItem = cm.targetPath != null
+        let isFile = cm.targetType === 'file'
+        let items: { label: string; icon?: string; danger?: boolean; action: () => void; disabled?: boolean; separator?: boolean }[] = []
+        if (isItem) {
+            items.push({ label: i18n.open, icon: 'play.svg', action: () => { this.closeContextMenu(); this.openPath(cm.targetPath!) } })
+            if (isFile) items.push({ label: i18n.openWith, icon: 'external-link.svg', action: () => { this.closeContextMenu(); this.openFile(cm.targetPath!) } })
+            items.push({ separator: true } as any)
+            items.push({ label: i18n.copy, icon: 'copy.svg', action: () => { this.doCopy(); this.closeContextMenu() } })
+            items.push({ label: i18n.cut, icon: 'scissors.svg', action: () => { this.doCut(); this.closeContextMenu() } })
+            items.push({ label: i18n.copyPath, icon: 'link.svg', action: () => { this.doCopyPath(cm.targetPath!); this.closeContextMenu() } })
+            items.push({ separator: true } as any)
+            items.push({ label: i18n.rename, icon: 'edit-2.svg', action: () => { this.closeContextMenu(); this.doRename() } })
+            if (isFile) items.push({ label: i18n.download, icon: 'download.svg', action: () => { this.doDownload(cm.targetPath!); this.closeContextMenu() } })
+            items.push({ label: i18n.delete, icon: 'trash-2.svg', danger: true, action: () => { this.closeContextMenu(); this.doDelete() } })
+        } else {
+            items.push({ label: i18n.newFileItem, icon: 'file-plus.svg', action: () => { this.closeContextMenu(); this.doNewFile() } })
+            items.push({ label: i18n.newFolderItem, icon: 'folder-plus.svg', action: () => { this.closeContextMenu(); this.doNewFolder() } })
+            items.push({ separator: true } as any)
+            items.push({ label: i18n.paste, icon: 'clipboard.svg', action: () => { this.closeContextMenu(); this.doPaste() }, disabled: this.clipboard.paths.length === 0 })
+            items.push({ label: i18n.selectAll, icon: 'check-square.svg', action: () => { this.doSelectAll(); this.closeContextMenu() } })
+            items.push({ separator: true } as any)
+            items.push({ label: i18n.refresh, icon: 'refresh-cw.svg', action: () => { this.doRefresh(); this.closeContextMenu() } })
+        }
+        return (
+            <ContextMenu x={cm.x} y={cm.y} items={items} onClose={() => this.closeContextMenu()} />
+        )
+    }
+}
+
+const icon14: React.CSSProperties = { width: '14px', height: '14px' } as any
+const icon16: React.CSSProperties = { width: '16px', height: '16px' } as any
+
+const crumbStyle: React.CSSProperties = {
+    padding: '2px 6px', borderRadius: '4px', color: theme.primary, textDecoration: 'none', fontSize: '13px',
+} as any
+
+const toolBtn: React.CSSProperties = {
+    display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+    width: '30px', height: '30px', border: '1px solid ' + theme.border,
+    background: '#fff', borderRadius: theme.radiusSm, cursor: 'pointer',
+} as any
+
+const toolBtnText: React.CSSProperties = {
+    display: 'inline-flex', alignItems: 'center', gap: '4px',
+    padding: '5px 10px', border: '1px solid ' + theme.border,
+    background: '#fff', borderRadius: theme.radiusSm, cursor: 'pointer',
+    fontSize: '12px', color: theme.text,
+} as any
+
+const resizeHandleStyle: React.CSSProperties = {
+    position: 'absolute', top: 0, right: '-3px', width: '6px', height: '100%',
+    cursor: 'col-resize', userSelect: 'none',
+} as any
+
+const resizeHandleInnerStyle: React.CSSProperties = {
+    position: 'absolute', top: '25%', left: '2px', width: '2px', height: '50%',
+    background: theme.borderStrong, borderRadius: '1px',
+    transition: 'background 0.15s',
+} as any
+
+// ---------------------------------------------------------------------------
+// File row component (loads size/mtime lazily)
+// ---------------------------------------------------------------------------
+interface FileRowProps {
+    name: string
+    type: 'dir' | 'file'
+    fullPath: string
+    selected: boolean
+    fs: SimpleFileSystem
+    sizeWidth: number
+    modifiedWidth: number
+    isRenaming: boolean
+    onRenameCommit: (newName: string) => void
+    onRenameCancel: () => void
+    onClick: (ev: any) => void
+    onOpen: () => void
+    onContextMenu: (ev: any) => void
+}
+
+class FileRow extends React.Component<FileRowProps, { size: number; mtime: Date | null; editValue: string }> {
+    renameInput = React.createRef<HTMLInputElement>()
+    renameCancelled = false
+    constructor(props: FileRowProps, ctx: any) {
+        super(props, ctx)
+        this.setState({ size: -1, mtime: null, editValue: props.name })
+    }
+    async componentDidMount() {
+        try {
+            let st = await this.props.fs.stat(this.props.fullPath)
+            this.setState({ size: st.size, mtime: st.mtime })
+        } catch { }
+    }
+    componentDidUpdate(prev: FileRowProps) {
+        if (this.props.isRenaming && !prev.isRenaming) {
+            this.renameCancelled = false
+            this.setState({ editValue: this.props.name })
+            requestAnimationFrame(() => {
+                let el = this.renameInput.current as any
+                if (el) {
+                    el.focus()
+                    el.select()
+                }
+            })
+        }
+    }
+    finishRename() {
+        if (this.renameCancelled) return
+        this.props.onRenameCommit(this.state.editValue)
+    }
+    cancelRename() {
+        this.renameCancelled = true
+        this.props.onRenameCancel()
+    }
+    render() {
+        let { name, type, selected, onClick, isRenaming } = this.props
+        return (
+            <div
+                onClick={onClick}
+                onDblClick={() => this.props.onOpen()}
+                onContextMenu={(ev) => this.props.onContextMenu(ev)}
+                style={{
+                    display: 'flex', alignItems: 'center', padding: '6px 12px',
+                    background: selected ? theme.selectedBg : 'transparent',
+                    borderBottom: '1px solid ' + theme.border,
+                    cursor: 'pointer', fontSize: '13px',
+                    userSelect: 'none', flexShrink: 0,
+                }}
+                onPointerOver={(e) => { if (!selected) (e.currentTarget as HTMLDivElement).style.background = theme.hoverBg }}
+                onPointerOut={(e) => { if (!selected) (e.currentTarget as HTMLDivElement).style.background = 'transparent' }}
+            >
+                <img src={getFileKindIcon(name, type)} style={{ width: '18px', height: '18px', marginRight: '10px', flexShrink: 0 }} />
+                <div style={{ flex: '1 0 150px', minWidth: '150px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', boxSizing: 'border-box', borderRight: '1px solid ' + theme.border, paddingRight: '8px' }}>
+                    {isRenaming ? (
+                        <input
+                            ref={this.renameInput}
+                            type="text"
+                            value={this.state.editValue}
+                            onClick={(e) => e.stopPropagation()}
+                            onInput={(e: any) => this.setState({ editValue: e.currentTarget.value })}
+                            onKeyDown={(e: any) => {
+                                if (e.key === 'Enter') { e.preventDefault(); this.finishRename() }
+                                else if (e.key === 'Escape') { e.preventDefault(); this.cancelRename() }
+                            }}
+                            onBlur={() => this.finishRename()}
+                            style={{
+                                width: '100%', boxSizing: 'border-box', padding: '2px 6px',
+                                border: '1px solid ' + theme.primary, borderRadius: theme.radiusSm,
+                                fontSize: '13px', outline: 'none', background: '#fff',
+                            }}
+                        />
+                    ) : name}
+                </div>
+                <div style={{ width: this.props.sizeWidth + 'px', textAlign: 'right', color: theme.textMuted, fontSize: '12px', flexShrink: 0, boxSizing: 'border-box', borderRight: '1px solid ' + theme.border, paddingRight: '8px' }}>
+                    {type === 'dir' ? '—' : (this.state.size >= 0 ? formatSize(this.state.size) : '...')}
+                </div>
+                <div style={{ width: this.props.modifiedWidth + 'px', color: theme.textMuted, fontSize: '12px', flexShrink: 0, boxSizing: 'border-box', paddingLeft: '8px' }}>
+                    {this.state.mtime ? formatDate(this.state.mtime) : '...'}
+                </div>
+            </div>
+        )
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Context menu component
+// ---------------------------------------------------------------------------
+interface ContextMenuItem {
+    label?: string
+    icon?: string
+    danger?: boolean
+    disabled?: boolean
+    separator?: boolean
+    action?: () => void
+}
+
+class ContextMenu extends React.Component<{ x: number; y: number; items: ContextMenuItem[]; onClose: () => void }, {}> {
+    menuRef = React.createRef<HTMLDivElement>()
+
+    componentDidMount() {
+        document.addEventListener('pointerdown', this.handleOutsideClick)
+        document.addEventListener('keydown', this.handleKeyDown)
+        document.addEventListener('scroll', this.props.onClose, true)
+        window.addEventListener('resize', this.props.onClose)
+    }
+    componentWillUnmount() {
+        document.removeEventListener('pointerdown', this.handleOutsideClick)
+        document.removeEventListener('keydown', this.handleKeyDown)
+        document.removeEventListener('scroll', this.props.onClose, true)
+        window.removeEventListener('resize', this.props.onClose)
+    }
+    handleOutsideClick = (ev: PointerEvent) => {
+        let el = this.menuRef.current as any
+        if (el && !el.contains(ev.target as Node)) {
+            this.props.onClose()
+        }
+    }
+    handleKeyDown = (ev: KeyboardEvent) => {
+        if (ev.key === 'Escape') this.props.onClose()
+    }
+
+    render() {
+        let { x, y, items } = this.props
+        // Adjust position to keep within viewport
+        let menuWidth = 220
+        let menuHeight = items.length * 32 + 8
+        let left = Math.min(x, window.innerWidth - menuWidth - 8)
+        let top = Math.min(y, window.innerHeight - menuHeight - 8)
+        return (
+            <div
+                ref={this.menuRef as any}
+                onClick={(e) => e.stopPropagation()}
+                onContextMenu={(e) => e.preventDefault()}
+                style={{
+                    position: 'fixed', left: left + 'px', top: top + 'px',
+                    minWidth: '200px', maxWidth: '280px',
+                    background: theme.cardBg,
+                    border: '1px solid ' + theme.border,
+                    borderRadius: theme.radiusSm,
+                    boxShadow: '0 8px 24px rgba(15,23,42,0.18)',
+                    padding: '4px', zIndex: 9999, userSelect: 'none',
+                }}
+            >
+                {items.map((item, i) => {
+                    if (item.separator) {
+                        return <div key={i} style={{ height: '1px', background: theme.border, margin: '4px 6px' }} />
+                    }
+                    return (
+                        <a
+                            key={i}
+                            href="javascript:;"
+                            onClick={(e) => { e.preventDefault(); if (!item.disabled) item.action?.() }}
+                            style={{
+                                display: 'flex', alignItems: 'center', gap: '10px',
+                                padding: '6px 10px', borderRadius: theme.radiusSm,
+                                fontSize: '13px',
+                                color: item.danger ? theme.danger : (item.disabled ? theme.textFaint : theme.text),
+                                cursor: item.disabled ? 'default' : 'pointer',
+                                textDecoration: 'none',
+                                opacity: item.disabled ? 0.5 : 1,
+                            }}
+                            onPointerOver={(e) => { if (!item.disabled) (e.currentTarget as HTMLAnchorElement).style.background = theme.hoverBg }}
+                            onPointerOut={(e) => { (e.currentTarget as HTMLAnchorElement).style.background = 'transparent' }}
+                        >
+                            {item.icon && <img src={getIconUrl(item.icon as any)} style={{ width: '15px', height: '15px', opacity: 0.7, flexShrink: 0 }} />}
+                            <span style={{ flexGrow: 1 }}>{item.label}</span>
+                        </a>
+                    )
+                })}
+            </div>
+        )
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Helper: open explorer window
+// ---------------------------------------------------------------------------
+export async function openFileExplorerWindow(p: { fs: SimpleFileSystem; title?: string; initPath?: string }) {
+    await openNewWindow(<FileExplorer fs={p.fs} title={p.title} initPath={p.initPath} />, { title: p.title ?? i18n.fileExplorer })
+}
