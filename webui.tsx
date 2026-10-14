@@ -6,6 +6,7 @@ import { GetPersistentConfig, getResourceManager, path, RequestDownload, SavePer
 import { promptWithForm, SimpleReactForm1 } from 'partic2/pComponentUi/input'
 import { alert, confirm, prompt, ensureRootWindowContainer, language, rootWindowGroup } from 'partic2/pComponentUi/window'
 import { Singleton, utf8conv } from 'partic2/CodeRunner/jsutils2'
+import { setPackageManagerWebuiEntry } from 'partic2/packageManager/webui'
 
 var registryModuleName = 'partic2/packageManager/registry'
 
@@ -67,6 +68,7 @@ let i18n = {
     repositories: 'Repositories',
     packageName: 'Package name',
     urlOrPackageName: 'URL / package name',
+    backToV1:'Back to v1.0'
 }
 
 if (language.get().split('-').includes('zh')) {
@@ -113,6 +115,7 @@ if (language.get().split('-').includes('zh')) {
     i18n.repositories = '仓库'
     i18n.packageName = '包名'
     i18n.urlOrPackageName = 'URL / 包名'
+    i18n.backToV1='返回 v1.0 版本'
 }
 
 // ---------------------------------------------------------------------------
@@ -619,7 +622,10 @@ import2env('partic2/packageManager/registry');`,
             return false
         })
     }
-
+    async backToV1(){
+        await setPackageManagerWebuiEntry({module:'partic2/packageManager/webui2',func:'main'});
+        location.reload();
+    }
     // ---- Render -----------------------------------------------------------
     render() {
         let filtered = this.filteredPackages()
@@ -717,6 +723,9 @@ import2env('partic2/packageManager/registry');`,
                     <span style={{ flexGrow: 1 }} />
                     <button onClick={() => this.openNotebook()} style={ghostBtnStyle} disabled={busy} title={i18n.openNotebook}>
                         <img src={getIconUrl('book-open.svg')} style={btnIcon} />{i18n.openNotebook}
+                    </button>
+                    <button onClick={() => this.backToV1()} style={ghostBtnStyle} disabled={busy} title={i18n.backToV1}>
+                        <img src={getIconUrl('arrow-left.svg')} style={btnIcon} />{i18n.backToV1}
                     </button>
                 </div>
 

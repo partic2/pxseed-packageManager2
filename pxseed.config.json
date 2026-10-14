@@ -27,7 +27,7 @@
                 "entry": "partic2/packageManager2/webui",
                 "label": "partic2/packageManager2"
             },
-            "dependencies": [],
+            "dependencies": ["partic2/webMediaUtils1"],
             "repositories": {
                 "partic2": [
                     "https://gitee.com/partic/pxseed-${subname}.git",
