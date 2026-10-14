@@ -18,6 +18,7 @@ import { PlainTextEditorInput, TextEditor } from 'partic2/pComponentUi/textedito
 import { DefaultWorkspaceWindowComponent, openNewWindow, openNewWindowPipeline } from 'partic2/pComponentUi/workspace'
 import { getIconUrl } from 'partic2/pxseedMedia1/index1'
 import { SimpleLogViewer } from '../CodeRunner/Component1'
+import { StyledWindow } from './windowstyle'
 
 let resourceManager = getResourceManager(__name__)
 
@@ -361,7 +362,7 @@ class PackagePanel extends React.Component<{}, PackagePanelState> {
     }
     constructor(props: any, ctx: any) {
         super(props, ctx)
-        this.setState({ packageList: [], statusText: i18n.ready, statusKind: 'idle', filter: '', webuiOnly: false })
+        this.setState({ packageList: [], statusText: i18n.ready, statusKind: 'idle', filter: '', webuiOnly: true })
     }
 
     // ---- Actions ----------------------------------------------------------
@@ -574,12 +575,11 @@ class PackagePanel extends React.Component<{}, PackagePanelState> {
         try {
             let { openWorkspaceWithProfile } = await import('partic2/JsNotebook/workspace')
             let nbw = await openWorkspaceWithProfile.openJSNotebookFirstProfileWorkspace({
-                defaultRpc: ServerHostWorker1RpcName,
                 defaultStartupScript: `import2env('partic2/jsutils1/base');
 import2env('partic2/jsutils1/webutils');
 import2env('partic2/CodeRunner/jsutils2');
 import2env('partic2/packageManager/registry');`,
-                notebookDirectory: path.join(__name__, '..', 'notebook'),
+                notebookDirectory: path.join(__name__, '..','..','packageManager', 'notebook'),
                 sampleCode: [`installPackage('xxx')`, `listPackagesArray('')`]
             })
             nbw.title = 'PackageManager'
@@ -866,7 +866,11 @@ export let webuiStartupExecuteFunction = {
 
 export async function main(cmd: string) {
     if (cmd == 'webui') {
-        useDeviceWidth()
+        openNewWindowPipeline.arr().unshift({name:__name__+'.useStyledWindow',handler:(context)=>{
+            if(context.request.WindowComponentClass==undefined){
+                context.request.WindowComponentClass=StyledWindow;
+            }
+        }})
         config = await GetPersistentConfig(__name__)
         ensureRootWindowContainer()
         if (config.mobileMode == undefined) {
