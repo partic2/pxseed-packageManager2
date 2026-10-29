@@ -4,7 +4,7 @@ import { bindToRemoteRpcTask, getPersistentRegistered, importRemoteModule, Serve
 import { LogHandlerArg0, Task, assert, requirejs, throwIfAbortError } from 'partic2/jsutils1/base'
 import { GetPersistentConfig, getResourceManager, path, RequestDownload, SavePersistentConfig, selectFile, useDeviceWidth } from 'partic2/jsutils1/webutils'
 import { promptWithForm, SimpleReactForm1 } from 'partic2/pComponentUi/input'
-import { alert, confirm, prompt, ensureRootWindowContainer, language, rootWindowGroup } from 'partic2/pComponentUi/window'
+import { alert, confirm, prompt, ensureRootWindowContainer, language, rootWindowGroup, appendFloatWindow, removeFloatWindow, WindowComponent } from 'partic2/pComponentUi/window'
 import { Singleton, utf8conv } from 'partic2/CodeRunner/jsutils2'
 import { setPackageManagerWebuiEntry } from 'partic2/packageManager/webui'
 
@@ -15,7 +15,9 @@ export var __name__ = requirejs.getLocalRequireModule(require)
 import type * as registryModType from 'partic2/packageManager/registry'
 import type { PxseedConfig } from 'pxseedBuildScript/buildlib'
 import { PlainTextEditorInput, TextEditor } from 'partic2/pComponentUi/texteditor'
-import { DefaultWorkspaceWindowComponent, openNewWindow, openNewWindowPipeline } from 'partic2/pComponentUi/workspace'
+import { DefaultWorkspaceWindowComponent, NewWindowHandleLists, openNewWindow, openNewWindowPipeline } from 'partic2/pComponentUi/workspace'
+import { ReactDragController } from 'partic2/pComponentUi/transform'
+import { getSimpleFileSystemFromPxprpc } from 'partic2/CodeRunner/JsEnviron'
 import { getIconUrl } from 'partic2/pxseedMedia1/index1'
 import { SimpleLogViewer } from '../CodeRunner/Component1'
 import { StyledWindow } from './windowstyle'
@@ -69,7 +71,11 @@ let i18n = {
     repositories: 'Repositories',
     packageName: 'Package name',
     urlOrPackageName: 'URL / package name',
-    backToV1:'Back to v1.0'
+    backToV1:'Back to v1.0',
+    fileManager: 'Files',
+    windowList: 'Windows',
+    noWindows: 'No open windows',
+    scanQr: 'Scan QR'
 }
 
 if (language.get().split('-').includes('zh')) {
@@ -117,6 +123,10 @@ if (language.get().split('-').includes('zh')) {
     i18n.packageName = '包名'
     i18n.urlOrPackageName = 'URL / 包名'
     i18n.backToV1='返回 v1.0 版本'
+    i18n.fileManager = '文件管理'
+    i18n.windowList = '窗口'
+    i18n.noWindows = '暂无打开的窗口'
+    i18n.scanQr = '扫描二维码'
 }
 
 // ---------------------------------------------------------------------------
@@ -135,6 +145,20 @@ let remoteModule = {
             'partic2/CodeRunner/jsutils2'
         ) as typeof import('partic2/CodeRunner/jsutils2')
     })
+}
+
+let remoteFs: Singleton<Awaited<ReturnType<typeof getSimpleFileSystemFromPxprpc>>> | null = null
+async function getRemoteFileSystem() {
+    if (remoteFs == null) {
+        remoteFs = new Singleton(async () => {
+            return await getSimpleFileSystemFromPxprpc(
+                await (await getPersistentRegistered(ServerHostWorker1RpcName))!.ensureConnected()
+            )
+        })
+    }
+    let fs = await remoteFs.get()
+    assert(fs != undefined, 'Server does not provide file system access.')
+    return fs
 }
 
 // ---------------------------------------------------------------------------
@@ -204,6 +228,129 @@ const theme = {
     radiusSm: '6px',
     shadow: '0 1px 3px rgba(15,23,42,0.08), 0 1px 2px rgba(15,23,42,0.04)',
     shadowHover: '0 4px 12px rgba(15,23,42,0.12)',
+}
+
+// ---------------------------------------------------------------------------
+// Window management (floating window list)
+// ---------------------------------------------------------------------------
+interface WindowListEntry {
+    title: string
+    visible: boolean
+    index: number
+}
+
+class WindowListIcon extends React.Component<{}, {
+    hideList: boolean
+    listWidth: number
+    listHeight: number
+    windows: WindowListEntry[]
+}> {
+    drag = new ReactDragController()
+    constructor(props: any, ctx: any) {
+        super(props, ctx)
+        this.setState({ hideList: true, listWidth: 250, listHeight: 320, windows: [] })
+    }
+    async updateWindowList() {
+        let windows: WindowListEntry[] = []
+        for (let i = 0; i < NewWindowHandleLists.value.length; i++) {
+            let handle = NewWindowHandleLists.value[i]
+            if (handle.parentWindow == undefined) {
+                windows.push({ title: handle.title ?? 'Untitle', visible: !(await handle.isHidden()), index: i })
+            }
+        }
+        this.setState({ windows })
+    }
+    async toggleList() {
+        if (this.drag.checkIsMovedSinceLastCheck()) return
+        if (this.state.hideList) await this.updateWindowList()
+        this.setState({ hideList: !this.state.hideList })
+    }
+    onWindowListChange = async () => { await this.updateWindowList() }
+    componentDidMount() {
+        this.setState({
+            listWidth: Math.min(250, window.innerWidth),
+            listHeight: Math.min(320, window.innerHeight - 32),
+        })
+        NewWindowHandleLists.onChange.setListener(__name__ + '.WindowListIcon', this.onWindowListChange)
+        this.updateWindowList()
+    }
+    componentWillUnmount() {
+        NewWindowHandleLists.onChange.clearListener(__name__ + '.WindowListIcon')
+    }
+    render() {
+        return <div style={{ position: 'absolute', pointerEvents: 'none' }}
+            ref={this.drag.draggedRef({ left: window.innerWidth - this.state.listWidth - 10, top: window.innerHeight - this.state.listHeight - 40 })}>
+            <div style={{ width: this.state.listWidth + 'px', height: this.state.listHeight + 'px', display: 'flex', flexDirection: 'column-reverse' }}>
+                {this.state.hideList ? null : (
+                    <div style={{
+                        pointerEvents: 'auto', display: 'flex', flexDirection: 'column', gap: '4px',
+                        background: theme.cardBg, border: '1px solid ' + theme.border,
+                        borderRadius: theme.radius, boxShadow: theme.shadow, padding: '6px',
+                        marginBottom: '8px', overflow: 'auto', maxHeight: '100%',
+                    }}>
+                        <div style={{ fontSize: '12px', fontWeight: 600, color: theme.textMuted, padding: '2px 6px' }}>{i18n.windowList}</div>
+                        {this.state.windows.length === 0 ? (
+                            <div style={{ fontSize: '12px', color: theme.textFaint, padding: '4px 6px' }}>{i18n.noWindows}</div>
+                        ) : this.state.windows.map(t1 => (
+                            <div className={css.flexRow} style={{
+                                alignItems: 'center', gap: '6px', padding: '4px 6px',
+                                borderRadius: theme.radiusSm, background: t1.visible ? theme.hoverBg : 'transparent',
+                            }}>
+                                <div style={{
+                                    flexGrow: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis',
+                                    whiteSpace: 'nowrap', fontSize: '12px', cursor: 'pointer',
+                                    color: t1.visible ? theme.text : theme.textMuted,
+                                }} onClick={() => NewWindowHandleLists.value[t1.index].activate()}>{t1.title}</div>
+                                <img draggable={false} src={t1.visible ? getIconUrl('eye.svg') : getIconUrl('eye-off.svg')}
+                                    style={{ width: '14px', height: '14px', cursor: 'pointer', opacity: t1.visible ? 1 : 0.5 }}
+                                    onClick={() => {
+                                        if (t1.visible) NewWindowHandleLists.value[t1.index].hide()
+                                        else NewWindowHandleLists.value[t1.index].activate()
+                                    }} />
+                            </div>
+                        ))}
+                    </div>
+                )}
+            </div>
+            <div className={css.flexRow}>
+                <div style={{ flexGrow: 1 }} />
+                <div draggable={false} style={{
+                    pointerEvents: 'auto', touchAction: 'none', width: '40px', height: '40px',
+                    borderRadius: '50%', background: theme.primary, display: 'flex',
+                    alignItems: 'center', justifyContent: 'center',
+                    boxShadow: theme.shadow, margin: '0 8px 8px 0', cursor: 'pointer',
+                }} {...this.drag.trigger} onPointerUp={() => this.toggleList()}>
+                    <img draggable={false} src={getIconUrl('layers.svg')}
+                        style={{ width: '20px', height: '20px', filter: 'brightness(0) invert(1)', touchAction: 'none' }} />
+                </div>
+            </div>
+        </div>
+    }
+}
+
+export let floatTaskListView = {
+    ref: new ReactRefEx() as ReactRefEx<WindowComponent> | null,
+    component: null as React.VNode | null,
+    windowListIconRef: new ReactRefEx<WindowListIcon>(),
+    setHideList(hide: boolean) {
+        this.windowListIconRef.current?.setState({ hideList: hide })
+    }
+}
+
+export function enableFloatTaskListView() {
+    if (floatTaskListView.component != null) return
+    floatTaskListView.component = <WindowComponent keepTop={true} ref={floatTaskListView.ref} borderless={true} initialLayout={{ left: 0, top: 0, width: 0, height: 0 }}>
+        <WindowListIcon ref={floatTaskListView.windowListIconRef} />
+    </WindowComponent>
+    appendFloatWindow(floatTaskListView.component)
+}
+
+export function disableFloatTaskListView() {
+    if (floatTaskListView.component != null) {
+        removeFloatWindow(floatTaskListView.component)
+    }
+    floatTaskListView.ref = null
+    floatTaskListView.component = null
 }
 
 // ---------------------------------------------------------------------------
@@ -379,6 +526,11 @@ class PackagePanel extends React.Component<{}, PackagePanelState> {
                     divClass={[css.simpleCard]}
                     divStyle={{ width: '100%' }}
                 />
+                <div className={css.flexRow} style={{ alignItems: 'center', gap: '8px' }}>
+                    <button onClick={() => this.scanPackageQr()} style={secondaryBtnStyle}>
+                        <img src={getIconUrl('camera.svg')} style={btnIcon} />{i18n.scanQr}
+                    </button>
+                </div>
             </div>,
             i18n.install
         )
@@ -399,6 +551,20 @@ class PackagePanel extends React.Component<{}, PackagePanelState> {
             alert('Failed: ' + err.message + err.remoteStack)
         } finally {
             if (this.state.statusKind !== 'error') this.setStatus(i18n.ready, 'idle')
+        }
+    }
+
+    async scanPackageQr() {
+        try {
+            let { openWindowToScanQrWithCamera } = await import('partic2/webMediaUtils1/image')
+            let result = await openWindowToScanQrWithCamera()
+            if (result != null) {
+                let text = result.plainText.trim()
+                if (text !== '') this.rref.installInput.current?.setPlainText(text)
+            }
+        } catch (err: any) {
+            throwIfAbortError(err)
+            await alert('Failed to scan QR: ' + (err.message ?? String(err)), i18n.error)
         }
     }
 
@@ -571,6 +737,17 @@ class PackagePanel extends React.Component<{}, PackagePanelState> {
         await this.refreshList()
     }
 
+    async openFileManager() {
+        try {
+            let fs = await getRemoteFileSystem()
+            let { openFileExplorerWindow } = await import('partic2/packageManager2/fileviewer')
+            await openFileExplorerWindow({ fs, title: i18n.fileManager })
+        } catch (err: any) {
+            throwIfAbortError(err)
+            await alert('Failed: ' + (err.message ?? String(err)), i18n.error)
+        }
+    }
+
     async openNotebook() {
         try {
             let { openWorkspaceWithProfile } = await import('partic2/JsNotebook/workspace')
@@ -721,6 +898,9 @@ import2env('partic2/packageManager/registry');`,
                         <img src={getIconUrl('trash.svg')} style={btnIcon} />{i18n.cleanPackageInstallCache}
                     </button>
                     <span style={{ flexGrow: 1 }} />
+                    <button onClick={() => this.openFileManager()} style={ghostBtnStyle} disabled={busy} title={i18n.fileManager}>
+                        <img src={getIconUrl('folder.svg')} style={btnIcon} />{i18n.fileManager}
+                    </button>
                     <button onClick={() => this.openNotebook()} style={ghostBtnStyle} disabled={busy} title={i18n.openNotebook}>
                         <img src={getIconUrl('book-open.svg')} style={btnIcon} />{i18n.openNotebook}
                     </button>
@@ -888,6 +1068,7 @@ export async function main(cmd: string) {
             }
         }
         openNewWindow(<PackagePanel />, { title: i18n.packageManager, layoutHint: __name__ + '.PackagePanel', windowOptions: { closeIcon: null } })
+        enableFloatTaskListView()
         for (let t1 of await webuiStartupExecuteFunction.iter()) {
             import(t1[1].module).then(mod => mod[t1[1].functionName](...(t1[1].arguments ?? []))).catch(() => { })
             if (t1[1].once) {
