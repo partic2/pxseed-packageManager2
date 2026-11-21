@@ -46,6 +46,10 @@ let i18n = {
     newFolderItem: 'New Folder',
     selectAll: 'Select All',
     copyPath: 'Copy Path',
+    editPath: 'Edit Path',
+    go: 'Go',
+    cancel: 'Cancel',
+    invalidPath: 'Cannot open path',
 }
 
 // ---------------------------------------------------------------------------
@@ -278,11 +282,14 @@ interface FileExplorerState {
     sizeWidth: number
     modifiedWidth: number
     renamingPath: string | null
+    pathEditing: boolean
+    pathInput: string
 }
 
 export class FileExplorer extends React.Component<{ fs: SimpleFileSystem; initPath?: string; title?: string }, FileExplorerState> {
     rref = {
         filterInput: new ReactRefEx<HTMLInputElement>(),
+        pathInput: new ReactRefEx<HTMLInputElement>(),
     }
     clipboard = { paths: [] as string[], mode: 'copy' as 'copy' | 'cut' }
     history: string[] = []
@@ -326,6 +333,8 @@ export class FileExplorer extends React.Component<{ fs: SimpleFileSystem; initPa
             sizeWidth: 90,
             modifiedWidth: 150,
             renamingPath: null,
+            pathEditing: false,
+            pathInput: '',
         })
     }
 
@@ -379,6 +388,50 @@ export class FileExplorer extends React.Component<{ fs: SimpleFileSystem; initPa
     async goBack() {
         let prev = this.history.pop()
         if (prev != null) await this.openPath(prev, { noHistory: true })
+    }
+
+    startEditPath() {
+        this.setState({
+            pathEditing: true,
+            pathInput: this.state.currPath === '' ? '/' : this.state.currPath,
+        }, () => {
+            requestAnimationFrame(() => {
+                let inp = this.rref.pathInput.current
+                if (inp != null) { inp.focus(); inp.select() }
+            })
+        })
+    }
+
+    cancelEditPath() {
+        this.setState({ pathEditing: false })
+    }
+
+    async jumpToPath() {
+        let raw = this.state.pathInput.trim()
+        let p = raw
+        if (p === '') p = '/'
+        if (!p.startsWith('/')) p = '/' + p
+        p = p.replace(/\/+/g, '/')
+        if (p.length > 1) p = p.replace(/\/+$/, '')
+        let target = p === '/' ? '' : p
+        try {
+            let ft = await this.fs.filetype(target)
+            if (ft === 'none') throw new Error('not found')
+            this.setState({ pathEditing: false })
+            if (ft === 'file') {
+                await this.openPath(this.getParentPath(target))
+                await this.openFile(target)
+            } else {
+                await this.openPath(target)
+            }
+        } catch (err: any) {
+            throwIfAbortError(err)
+            await alert(`${i18n.invalidPath}: ${p}`)
+            requestAnimationFrame(() => {
+                let inp = this.rref.pathInput.current
+                if (inp != null) { inp.focus(); inp.select() }
+            })
+        }
     }
 
     // ---- File open with dynamic handler ----------------------------------
@@ -843,10 +896,46 @@ export class FileExplorer extends React.Component<{ fs: SimpleFileSystem; initPa
                     </div>
                 </div>
 
-                {/* Breadcrumb */}
-                <div style={{ padding: '6px 12px', background: theme.cardBg, borderBottom: '1px solid ' + theme.border }}>
-                    {this.renderBreadcrumb()}
-                </div>
+                {/* Breadcrumb / path input */}
+                {this.state.pathEditing ? (
+                    <div className={css.flexRow} style={{
+                        alignItems: 'center', gap: '6px', padding: '6px 12px',
+                        background: theme.cardBg, borderBottom: '1px solid ' + theme.border,
+                    }}>
+                        <input
+                            ref={this.rref.pathInput}
+                            type="text"
+                            value={this.state.pathInput}
+                            onInput={(e: any) => this.setState({ pathInput: e.currentTarget.value })}
+                            onKeyDown={(e: any) => {
+                                if (e.key === 'Enter') this.jumpToPath()
+                                else if (e.key === 'Escape') this.cancelEditPath()
+                            }}
+                            style={{
+                                flexGrow: 1, minWidth: 0, boxSizing: 'border-box',
+                                border: '1px solid ' + theme.primary, borderRadius: theme.radiusSm,
+                                padding: '5px 8px', fontSize: '13px', outline: 'none',
+                                background: '#fff', color: theme.text,
+                            }}
+                        />
+                        <button onClick={() => this.jumpToPath()} style={toolBtn} title={i18n.go}>
+                            <img src={getIconUrl('arrow-right.svg')} style={icon16} />
+                        </button>
+                        <button onClick={() => this.cancelEditPath()} style={toolBtn} title={i18n.cancel}>
+                            <img src={getIconUrl('x.svg')} style={icon16} />
+                        </button>
+                    </div>
+                ) : (
+                    <div className={css.flexRow} style={{
+                        alignItems: 'center', gap: '6px', padding: '6px 12px',
+                        background: theme.cardBg, borderBottom: '1px solid ' + theme.border,
+                    }}>
+                        <div style={{ flexGrow: 1, minWidth: 0 }}>{this.renderBreadcrumb()}</div>
+                        <button onClick={() => this.startEditPath()} style={toolBtn} title={i18n.editPath}>
+                            <img src={getIconUrl('edit-3.svg')} style={icon16} />
+                        </button>
+                    </div>
+                )}
 
                 {this.renderToolbar()}
 

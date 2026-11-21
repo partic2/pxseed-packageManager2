@@ -1,6 +1,6 @@
 import * as React from 'preact'
 import { ReactRefEx, css } from 'partic2/pComponentUi/domui'
-import { bindToRemoteRpcTask, getPersistentRegistered, importRemoteModule, ServerHostWorker1RpcName } from 'partic2/pxprpcClient/registry'
+import { bindToRemoteRpcTask, easyCallRemoteJsonFunction, getPersistentRegistered, importRemoteModule, ServerHostWorker1Rpc, ServerHostWorker1RpcName } from 'partic2/pxprpcClient/registry'
 import { LogHandlerArg0, Task, assert, requirejs, throwIfAbortError } from 'partic2/jsutils1/base'
 import { GetPersistentConfig, getResourceManager, path, RequestDownload, SavePersistentConfig, selectFile, useDeviceWidth } from 'partic2/jsutils1/webutils'
 import { promptWithForm, SimpleReactForm1 } from 'partic2/pComponentUi/input'
@@ -17,7 +17,7 @@ import type { PxseedConfig } from 'pxseedBuildScript/buildlib'
 import { PlainTextEditorInput, TextEditor } from 'partic2/pComponentUi/texteditor'
 import { DefaultWorkspaceWindowComponent, NewWindowHandleLists, openNewWindow, openNewWindowPipeline } from 'partic2/pComponentUi/workspace'
 import { ReactDragController } from 'partic2/pComponentUi/transform'
-import { getSimpleFileSystemFromPxprpc } from 'partic2/CodeRunner/JsEnviron'
+import { getSimpleFileSystemFromPxprpc, getSimpleFileSysteNormalizedWWWRoot } from 'partic2/CodeRunner/JsEnviron'
 import { getIconUrl } from 'partic2/pxseedMedia1/index1'
 import { SimpleLogViewer } from '../CodeRunner/Component1'
 import { StyledWindow } from './windowstyle'
@@ -30,6 +30,7 @@ let resourceManager = getResourceManager(__name__)
 let i18n = {
     packageManager: 'Package Manager',
     searchPlaceholder: 'Search packages by name or description...',
+    searchPlaceholderMobile: 'Search packages...',
     install: 'Install',
     installHint: 'URL or package name (e.g. partic2/xxx or https://...)',
     installBtn: 'Install',
@@ -75,12 +76,14 @@ let i18n = {
     fileManager: 'Files',
     windowList: 'Windows',
     noWindows: 'No open windows',
-    scanQr: 'Scan QR'
+    scanQr: 'Scan QR',
+    more: 'More'
 }
 
 if (language.get().split('-').includes('zh')) {
     i18n.packageManager = '包管理'
     i18n.searchPlaceholder = '按名称或描述搜索包...'
+    i18n.searchPlaceholderMobile = '搜索包...'
     i18n.install = '安装'
     i18n.installHint = 'URL 或包名（如 partic2/xxx 或 https://...）'
     i18n.installBtn = '安装'
@@ -127,6 +130,7 @@ if (language.get().split('-').includes('zh')) {
     i18n.windowList = '窗口'
     i18n.noWindows = '暂无打开的窗口'
     i18n.scanQr = '扫描二维码'
+    i18n.more = '更多'
 }
 
 // ---------------------------------------------------------------------------
@@ -363,8 +367,8 @@ interface PackageCardProps {
     onUninstall: () => void
 }
 
-class PackageCard extends React.Component<PackageCardProps, { hover: boolean }> {
-    constructor(props: PackageCardProps, ctx: any) {
+class PackageCard extends React.Component<PackageCardProps & { compact?: boolean }, { hover: boolean }> {
+    constructor(props: PackageCardProps & { compact?: boolean }, ctx: any) {
         super(props, ctx)
         this.setState({ hover: false })
     }
@@ -388,6 +392,63 @@ class PackageCard extends React.Component<PackageCardProps, { hover: boolean }> 
         let pkg = this.props.pkg
         let hasWebui = this.hasWebui()
         let desc = pkg.description ?? ''
+        if (this.props.compact) {
+            return (
+                <div style={{
+                    background: theme.cardBg,
+                    border: '1px solid ' + theme.border,
+                    borderRadius: theme.radius,
+                    padding: '8px 10px',
+                    margin: '4px 0',
+                    width: '100%',
+                    boxSizing: 'border-box',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '10px',
+                    boxShadow: theme.shadow,
+                }}>
+                    <div style={{
+                        width: '34px', height: '34px', borderRadius: theme.radiusSm,
+                        background: theme.primarySoft, display: 'flex', alignItems: 'center', justifyContent: 'center',
+                        flexShrink: 0,
+                    }}>
+                        <img src={this.iconUrl()} style={{ width: '20px', height: '20px' }} />
+                    </div>
+                    <div style={{ flexGrow: 1, minWidth: 0 }}>
+                        <div style={{
+                            fontWeight: 600, fontSize: '13px', color: theme.text,
+                            overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+                        }}>{this.label()}</div>
+                        <div style={{
+                            fontSize: '10px', color: theme.textFaint,
+                            overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+                        }}>{pkg.name}</div>
+                        {desc != '' && (
+                            <div style={{
+                                fontSize: '11px', color: theme.textMuted,
+                                overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+                            }}>{desc}</div>
+                        )}
+                    </div>
+                    <div className={css.flexRow} style={{ gap: '4px', flexShrink: 0 }}>
+                        {hasWebui && (
+                            <button onClick={() => this.props.onLaunch()} title={i18n.launch}
+                                style={compactIconBtnStyle(theme.primary, 'transparent')}>
+                                <img src={getIconUrl('play.svg')} style={{ width: '15px', height: '15px', filter: 'brightness(0) invert(1)' }} />
+                            </button>
+                        )}
+                        <button onClick={() => this.props.onUpgrade()} title={i18n.upgrade}
+                            style={compactIconBtnStyle('#fff', theme.border)}>
+                            <img src={getIconUrl('refresh-cw.svg')} style={{ width: '15px', height: '15px' }} />
+                        </button>
+                        <button onClick={() => this.props.onUninstall()} title={i18n.uninstall}
+                            style={compactIconBtnStyle('#fff', theme.border)}>
+                            <img src={getIconUrl('trash-2.svg')} style={{ width: '15px', height: '15px' }} />
+                        </button>
+                    </div>
+                </div>
+            )
+        }
         return (
             <div
                 className={css.simpleCard}
@@ -406,8 +467,8 @@ class PackageCard extends React.Component<PackageCardProps, { hover: boolean }> 
                     transform: this.state.hover ? 'translateY(-2px)' : 'none',
                     cursor: 'default',
                 }}
-                onMouseOver={() => this.setState({ hover: true })}
-                onMouseOut={() => this.setState({ hover: false })}
+                onPointerEnter={() => this.setState({ hover: true })}
+                onPointerLeave={() => this.setState({ hover: false })}
             >
                 {/* Header: icon + label */}
                 <div className={css.flexRow} style={{ alignItems: 'flex-start', gap: '10px', marginBottom: '8px' }}>
@@ -480,6 +541,15 @@ class PackageCard extends React.Component<PackageCardProps, { hover: boolean }> 
 
 const btnIcon: React.CSSProperties = { width: '14px', height: '14px' }
 
+function compactIconBtnStyle(bg: string, border: string): React.CSSProperties {
+    return {
+        display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+        width: '30px', height: '30px', padding: 0,
+        background: bg, border: '1px solid ' + border,
+        borderRadius: theme.radiusSm, cursor: 'pointer', flexShrink: 0,
+    } as any
+}
+
 function btnStyle(bg: string, fg: string, hoverBg: string, filled: boolean = false): React.CSSProperties {
     return {
         display: 'inline-flex', alignItems: 'center', gap: '4px',
@@ -501,15 +571,30 @@ interface PackagePanelState {
     statusKind: 'idle' | 'busy' | 'error'
     filter: string
     webuiOnly: boolean
+    isMobile: boolean
+    moreMenuOpen: boolean
 }
 
 class PackagePanel extends React.Component<{}, PackagePanelState> {
     rref = {
         installInput: new ReactRefEx<TextEditor>(),
     }
+    rootRef = new ReactRefEx<HTMLDivElement>()
+    private resizeObserver: ResizeObserver | null = null
     constructor(props: any, ctx: any) {
         super(props, ctx)
-        this.setState({ packageList: [], statusText: i18n.ready, statusKind: 'idle', filter: '', webuiOnly: true })
+        this.setState({
+            packageList: [], statusText: i18n.ready, statusKind: 'idle', filter: '', webuiOnly: true,
+            isMobile: window.innerWidth < 800, moreMenuOpen: false,
+        })
+    }
+    private updateMobileState(width: number) {
+        let isMobile = width < 800
+        if (isMobile !== this.state.isMobile) this.setState({ isMobile, moreMenuOpen: false })
+    }
+    onWindowResize = () => {
+        let el = this.rootRef.current
+        this.updateMobileState(el != null ? el.clientWidth : window.innerWidth)
     }
 
     // ---- Actions ----------------------------------------------------------
@@ -741,7 +826,7 @@ class PackagePanel extends React.Component<{}, PackagePanelState> {
         try {
             let fs = await getRemoteFileSystem()
             let { openFileExplorerWindow } = await import('partic2/packageManager2/fileviewer')
-            await openFileExplorerWindow({ fs, title: i18n.fileManager })
+            await openFileExplorerWindow({ fs, title: i18n.fileManager ,initPath:await easyCallRemoteJsonFunction(ServerHostWorker1Rpc,'partic2/CodeRunner/JsEnviron','getSimpleFileSysteNormalizedWWWRoot',[])})
         } catch (err: any) {
             throwIfAbortError(err)
             await alert('Failed: ' + (err.message ?? String(err)), i18n.error)
@@ -781,7 +866,26 @@ import2env('partic2/packageManager/registry');`,
     }
 
     componentDidMount(): void {
+        // 按面板实际宽度判断紧凑布局，窗口模式下比视口宽度更可靠
+        let el = this.rootRef.current
+        if (el != null) {
+            this.updateMobileState(el.clientWidth)
+            if (typeof ResizeObserver !== 'undefined') {
+                this.resizeObserver = new ResizeObserver(entries => {
+                    let width = entries[0]?.contentRect.width
+                    if (width != null) this.updateMobileState(width)
+                })
+                this.resizeObserver.observe(el)
+            }
+        }
+        window.addEventListener('resize', this.onWindowResize)
         this.refreshList()
+    }
+
+    componentWillUnmount(): void {
+        this.resizeObserver?.disconnect()
+        this.resizeObserver = null
+        window.removeEventListener('resize', this.onWindowResize)
     }
 
     filteredPackages(): PxseedConfig[] {
@@ -804,122 +908,201 @@ import2env('partic2/packageManager/registry');`,
         location.reload();
     }
     // ---- Render -----------------------------------------------------------
+    private renderSearchBox(): React.VNode {
+        return (
+            <div className={css.flexRow} style={{
+                alignItems: 'center', flex: '1 1 180px', minWidth: 0, maxWidth: '480px',
+                background: theme.inputBg, border: '1px solid ' + theme.borderStrong,
+                borderRadius: theme.radiusSm, padding: '0 10px',
+            }}>
+                <img src={getIconUrl('search.svg')} style={{ width: '16px', height: '16px', opacity: 0.5, flexShrink: 0 }} />
+                <input
+                    type="text"
+                    value={this.state.filter}
+                    onInput={(e: any) => this.setState({ filter: e.currentTarget.value })}
+                    placeholder={this.state.isMobile ? i18n.searchPlaceholderMobile : i18n.searchPlaceholder}
+                    style={{
+                        border: 'none', outline: 'none', flexGrow: 1, minWidth: 0,
+                        padding: '8px 8px', fontSize: '13px', background: 'transparent', color: theme.text,
+                    }}
+                />
+                {this.state.filter !== '' && (
+                    <a href="javascript:;" onClick={() => this.setState({ filter: '' })} style={{ opacity: 0.5, flexShrink: 0 }}>
+                        <img src={getIconUrl('x.svg')} style={{ width: '14px', height: '14px' }} />
+                    </a>
+                )}
+            </div>
+        )
+    }
+    private renderFilterToggle(): React.VNode {
+        return (
+            <div className={css.flexRow} style={{
+                background: theme.hoverBg, border: '1px solid ' + theme.border,
+                borderRadius: theme.radiusSm, padding: '2px', flexShrink: 0,
+            }}>
+                <a href="javascript:;" onClick={() => this.setState({ webuiOnly: false })}
+                    style={toggleStyle(!this.state.webuiOnly)}>{i18n.allPackages}</a>
+                <a href="javascript:;" onClick={() => this.setState({ webuiOnly: true })}
+                    style={toggleStyle(this.state.webuiOnly)}>{i18n.webuiOnly}</a>
+            </div>
+        )
+    }
+    private renderMoreMenu(busy: boolean): React.VNode {
+        let items: [Parameters<typeof getIconUrl>[0], string, () => void][] = [
+            ['upload.svg', i18n.exportInstallation, () => this.exportPackagesInstallation()],
+            ['download-cloud.svg', i18n.importInstallation, () => this.importPackagesInstallation()],
+            ['zap.svg', i18n.upgradeCorePackages, () => this.upgradeCorePackages()],
+            ['database.svg', i18n.updatePackageIndex, () => this.updatePackageIndex()],
+            ['trash.svg', i18n.cleanPackageInstallCache, () => this.cleanPackageInstallCache()],
+            ['folder.svg', i18n.fileManager, () => this.openFileManager()],
+            ['book-open.svg', i18n.openNotebook, () => this.openNotebook()],
+            ['arrow-left.svg', i18n.backToV1, () => this.backToV1()],
+        ]
+        return (
+            <div>
+                <div style={{ position: 'fixed', inset: 0, zIndex: 999 }}
+                    onPointerDown={() => this.setState({ moreMenuOpen: false })} />
+                <div style={{
+                    position: 'absolute', right: '8px', top: '100%', zIndex: 1000,
+                    background: theme.cardBg, border: '1px solid ' + theme.border,
+                    borderRadius: theme.radius, boxShadow: theme.shadowHover,
+                    padding: '4px', minWidth: '170px', display: 'flex', flexDirection: 'column',
+                }}>
+                    {items.map(t1 => (
+                        <button key={t1[1]} disabled={busy}
+                            onClick={() => { this.setState({ moreMenuOpen: false }); t1[2]() }}
+                            style={{
+                                display: 'flex', alignItems: 'center', gap: '8px',
+                                background: 'transparent', border: 'none', borderRadius: theme.radiusSm,
+                                padding: '9px 10px', fontSize: '13px', color: theme.text,
+                                cursor: 'pointer', textAlign: 'left', whiteSpace: 'nowrap',
+                            }}>
+                            <img src={getIconUrl(t1[0])} style={{ width: '16px', height: '16px' }} />{t1[1]}
+                        </button>
+                    ))}
+                </div>
+            </div>
+        )
+    }
     render() {
         let filtered = this.filteredPackages()
         let busy = this.state.statusKind === 'busy'
+        let mobile = this.state.isMobile
         return (
-            <div className={css.flexColumn} style={{
+            <div ref={this.rootRef} className={css.flexColumn} style={{
                 height: '100%', background: theme.pageBg, color: theme.text,
                 fontFamily: 'system-ui, -apple-system, Segoe UI, Arial, sans-serif',
             }}>
                 {/* Header */}
-                <div className={css.flexRow} style={{
-                    alignItems: 'center', padding: '12px 16px',
-                    background: theme.cardBg, borderBottom: '1px solid ' + theme.border,
-                    gap: '12px', flexWrap: 'wrap',
-                }}>
-                    <div className={css.flexRow} style={{ alignItems: 'center', gap: '10px' }}>
-                        <div style={{
-                            width: '32px', height: '32px', borderRadius: theme.radiusSm,
-                            background: theme.primary, display: 'flex', alignItems: 'center', justifyContent: 'center',
-                        }}>
-                            <img src={getIconUrl('package.svg')} style={{ width: '20px', height: '20px', filter: 'brightness(0) invert(1)' }} />
+                {mobile ? (
+                    <div className={css.flexRow} style={{
+                        alignItems: 'center', padding: '8px 10px', gap: '6px',
+                        background: theme.cardBg, borderBottom: '1px solid ' + theme.border,
+                    }}>
+                        {this.renderSearchBox()}
+                        {this.renderFilterToggle()}
+                        <button onClick={() => this.refreshList()} style={{ ...iconBtnStyle, width: '32px', height: '32px', flexShrink: 0 }} title={i18n.refresh}>
+                            <img src={getIconUrl('refresh-cw.svg')} style={{ width: '17px', height: '17px' }} />
+                        </button>
+                    </div>
+                ) : (
+                    <div className={css.flexRow} style={{
+                        alignItems: 'center', padding: '12px 16px',
+                        background: theme.cardBg, borderBottom: '1px solid ' + theme.border,
+                        gap: '12px', flexWrap: 'wrap',
+                    }}>
+                        <div className={css.flexRow} style={{ alignItems: 'center', gap: '10px' }}>
+                            <div style={{
+                                width: '32px', height: '32px', borderRadius: theme.radiusSm,
+                                background: theme.primary, display: 'flex', alignItems: 'center', justifyContent: 'center',
+                            }}>
+                                <img src={getIconUrl('package.svg')} style={{ width: '20px', height: '20px', filter: 'brightness(0) invert(1)' }} />
+                            </div>
+                            <div style={{ fontSize: '16px', fontWeight: 700 }}>{i18n.packageManager}</div>
                         </div>
-                        <div style={{ fontSize: '16px', fontWeight: 700 }}>{i18n.packageManager}</div>
+                        {this.renderSearchBox()}
+                        {this.renderFilterToggle()}
+                        <button onClick={() => this.refreshList()} style={iconBtnStyle} title={i18n.refresh}>
+                            <img src={getIconUrl('refresh-cw.svg')} style={{ width: '18px', height: '18px' }} />
+                        </button>
                     </div>
-
-                    {/* Search */}
-                    <div className={css.flexRow} style={{
-                        alignItems: 'center', flex: '1 1 280px', maxWidth: '480px',
-                        background: theme.inputBg, border: '1px solid ' + theme.borderStrong,
-                        borderRadius: theme.radiusSm, padding: '0 10px',
-                    }}>
-                        <img src={getIconUrl('search.svg')} style={{ width: '16px', height: '16px', opacity: 0.5 }} />
-                        <input
-                            type="text"
-                            value={this.state.filter}
-                            onInput={(e: any) => this.setState({ filter: e.currentTarget.value })}
-                            placeholder={i18n.searchPlaceholder}
-                            style={{
-                                border: 'none', outline: 'none', flexGrow: 1,
-                                padding: '8px 8px', fontSize: '13px', background: 'transparent', color: theme.text,
-                            }}
-                        />
-                        {this.state.filter !== '' && (
-                            <a href="javascript:;" onClick={() => this.setState({ filter: '' })} style={{ opacity: 0.5 }}>
-                                <img src={getIconUrl('x.svg')} style={{ width: '14px', height: '14px' }} />
-                            </a>
-                        )}
-                    </div>
-
-                    {/* Filter toggle */}
-                    <div className={css.flexRow} style={{
-                        background: theme.hoverBg, border: '1px solid ' + theme.border,
-                        borderRadius: theme.radiusSm, padding: '2px',
-                    }}>
-                        <a href="javascript:;" onClick={() => this.setState({ webuiOnly: false })}
-                            style={toggleStyle(!this.state.webuiOnly)}>{i18n.allPackages}</a>
-                        <a href="javascript:;" onClick={() => this.setState({ webuiOnly: true })}
-                            style={toggleStyle(this.state.webuiOnly)}>{i18n.webuiOnly}</a>
-                    </div>
-
-                    <button onClick={() => this.refreshList()} style={iconBtnStyle} title={i18n.refresh}>
-                        <img src={getIconUrl('refresh-cw.svg')} style={{ width: '18px', height: '18px' }} />
-                    </button>
-                </div>
+                )}
 
                 {/* Toolbar */}
-                <div className={css.flexRow} style={{
-                    alignItems: 'center', gap: '8px', padding: '10px 16px',
-                    background: theme.cardBg, borderBottom: '1px solid ' + theme.border,
-                    flexWrap: 'wrap',
-                }}>
-                    <button onClick={() => this.install()} style={primaryBtnStyle} disabled={busy}>
-                        <img src={getIconUrl('download.svg')} style={btnIcon} />{i18n.install}
-                    </button>
-                    <button onClick={() => this.showCreatePackage()} style={secondaryBtnStyle} disabled={busy}>
-                        <img src={getIconUrl('plus.svg')} style={btnIcon} />{i18n.createPackage}
-                    </button>
-                    <span style={{ width: '1px', height: '20px', background: theme.border, margin: '0 4px' }} />
-                    <button onClick={() => this.exportPackagesInstallation()} style={ghostBtnStyle} disabled={busy} title={i18n.exportInstallation}>
-                        <img src={getIconUrl('upload.svg')} style={btnIcon} />{i18n.exportInstallation}
-                    </button>
-                    <button onClick={() => this.importPackagesInstallation()} style={ghostBtnStyle} disabled={busy} title={i18n.importInstallation}>
-                        <img src={getIconUrl('download-cloud.svg')} style={btnIcon} />{i18n.importInstallation}
-                    </button>
-                    <span style={{ width: '1px', height: '20px', background: theme.border, margin: '0 4px' }} />
-                    <button onClick={() => this.upgradeCorePackages()} style={ghostBtnStyle} disabled={busy} title={i18n.upgradeCorePackages}>
-                        <img src={getIconUrl('zap.svg')} style={btnIcon} />{i18n.upgradeCorePackages}
-                    </button>
-                    <button onClick={() => this.updatePackageIndex()} style={ghostBtnStyle} disabled={busy} title={i18n.updatePackageIndex}>
-                        <img src={getIconUrl('database.svg')} style={btnIcon} />{i18n.updatePackageIndex}
-                    </button>
-                    <button onClick={() => this.cleanPackageInstallCache()} style={ghostBtnStyle} disabled={busy} title={i18n.cleanPackageInstallCache}>
-                        <img src={getIconUrl('trash.svg')} style={btnIcon} />{i18n.cleanPackageInstallCache}
-                    </button>
-                    <span style={{ flexGrow: 1 }} />
-                    <button onClick={() => this.openFileManager()} style={ghostBtnStyle} disabled={busy} title={i18n.fileManager}>
-                        <img src={getIconUrl('folder.svg')} style={btnIcon} />{i18n.fileManager}
-                    </button>
-                    <button onClick={() => this.openNotebook()} style={ghostBtnStyle} disabled={busy} title={i18n.openNotebook}>
-                        <img src={getIconUrl('book-open.svg')} style={btnIcon} />{i18n.openNotebook}
-                    </button>
-                    <button onClick={() => this.backToV1()} style={ghostBtnStyle} disabled={busy} title={i18n.backToV1}>
-                        <img src={getIconUrl('arrow-left.svg')} style={btnIcon} />{i18n.backToV1}
-                    </button>
-                </div>
+                {mobile ? (
+                    <div className={css.flexRow} style={{
+                        position: 'relative', alignItems: 'center', gap: '6px', padding: '6px 10px',
+                        background: theme.cardBg, borderBottom: '1px solid ' + theme.border,
+                        flexWrap: 'nowrap',
+                    }}>
+                        <button onClick={() => this.install()} style={{ ...primaryBtnStyle, padding: '6px 12px', flexShrink: 0 }} disabled={busy}>
+                            <img src={getIconUrl('download.svg')} style={btnIcon} />{i18n.install}
+                        </button>
+                        <button onClick={() => this.showCreatePackage()} style={{ ...secondaryBtnStyle, padding: '5px 10px', flexShrink: 0 }} disabled={busy}>
+                            <img src={getIconUrl('plus.svg')} style={btnIcon} />{i18n.createPackage}
+                        </button>
+                        <span style={{ flexGrow: 1 }} />
+                        <button onClick={() => this.setState({ moreMenuOpen: !this.state.moreMenuOpen })}
+                            style={{ ...iconBtnStyle, width: '32px', height: '32px', flexShrink: 0 }} title={i18n.more}>
+                            <img src={getIconUrl('more-vertical.svg')} style={{ width: '18px', height: '18px' }} />
+                        </button>
+                        {this.state.moreMenuOpen && this.renderMoreMenu(busy)}
+                    </div>
+                ) : (
+                    <div className={css.flexRow} style={{
+                        alignItems: 'center', gap: '8px', padding: '10px 16px',
+                        background: theme.cardBg, borderBottom: '1px solid ' + theme.border,
+                        flexWrap: 'wrap',
+                    }}>
+                        <button onClick={() => this.install()} style={primaryBtnStyle} disabled={busy}>
+                            <img src={getIconUrl('download.svg')} style={btnIcon} />{i18n.install}
+                        </button>
+                        <button onClick={() => this.showCreatePackage()} style={secondaryBtnStyle} disabled={busy}>
+                            <img src={getIconUrl('plus.svg')} style={btnIcon} />{i18n.createPackage}
+                        </button>
+                        <span style={{ width: '1px', height: '20px', background: theme.border, margin: '0 4px' }} />
+                        <button onClick={() => this.exportPackagesInstallation()} style={ghostBtnStyle} disabled={busy} title={i18n.exportInstallation}>
+                            <img src={getIconUrl('upload.svg')} style={btnIcon} />{i18n.exportInstallation}
+                        </button>
+                        <button onClick={() => this.importPackagesInstallation()} style={ghostBtnStyle} disabled={busy} title={i18n.importInstallation}>
+                            <img src={getIconUrl('download-cloud.svg')} style={btnIcon} />{i18n.importInstallation}
+                        </button>
+                        <span style={{ width: '1px', height: '20px', background: theme.border, margin: '0 4px' }} />
+                        <button onClick={() => this.upgradeCorePackages()} style={ghostBtnStyle} disabled={busy} title={i18n.upgradeCorePackages}>
+                            <img src={getIconUrl('zap.svg')} style={btnIcon} />{i18n.upgradeCorePackages}
+                        </button>
+                        <button onClick={() => this.updatePackageIndex()} style={ghostBtnStyle} disabled={busy} title={i18n.updatePackageIndex}>
+                            <img src={getIconUrl('database.svg')} style={btnIcon} />{i18n.updatePackageIndex}
+                        </button>
+                        <button onClick={() => this.cleanPackageInstallCache()} style={ghostBtnStyle} disabled={busy} title={i18n.cleanPackageInstallCache}>
+                            <img src={getIconUrl('trash.svg')} style={btnIcon} />{i18n.cleanPackageInstallCache}
+                        </button>
+                        <span style={{ flexGrow: 1 }} />
+                        <button onClick={() => this.openFileManager()} style={ghostBtnStyle} disabled={busy} title={i18n.fileManager}>
+                            <img src={getIconUrl('folder.svg')} style={btnIcon} />{i18n.fileManager}
+                        </button>
+                        <button onClick={() => this.openNotebook()} style={ghostBtnStyle} disabled={busy} title={i18n.openNotebook}>
+                            <img src={getIconUrl('book-open.svg')} style={btnIcon} />{i18n.openNotebook}
+                        </button>
+                        <button onClick={() => this.backToV1()} style={ghostBtnStyle} disabled={busy} title={i18n.backToV1}>
+                            <img src={getIconUrl('arrow-left.svg')} style={btnIcon} />{i18n.backToV1}
+                        </button>
+                    </div>
+                )}
 
                 {/* Count bar */}
-                <div style={{
-                    padding: '8px 16px', fontSize: '12px', color: theme.textMuted,
-                    borderBottom: '1px solid ' + theme.border, background: theme.pageBg,
-                }}>
-                    {i18n.showing} <strong style={{ color: theme.text }}>{filtered.length}</strong> {i18n.packages}
-                    {this.state.filter !== '' && `  ·  "${this.state.filter}"`}
-                </div>
+                {!mobile && (
+                    <div style={{
+                        padding: '8px 16px', fontSize: '12px', color: theme.textMuted,
+                        borderBottom: '1px solid ' + theme.border, background: theme.pageBg,
+                    }}>
+                        {i18n.showing} <strong style={{ color: theme.text }}>{filtered.length}</strong> {i18n.packages}
+                        {this.state.filter !== '' && `  ·  "${this.state.filter}"`}
+                    </div>
+                )}
 
                 {/* Package grid */}
-                <div style={{ flexGrow: 1, overflow: 'auto', padding: '10px' }}>
+                <div style={{ flexGrow: 1, overflow: 'auto', padding: mobile ? '4px 8px' : '10px' }}>
                     {filtered.length === 0 ? (
                         <div style={{
                             display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
@@ -929,11 +1112,15 @@ import2env('partic2/packageManager/registry');`,
                             <div style={{ fontSize: '14px' }}>{i18n.noPackages}</div>
                         </div>
                     ) : (
-                        <div className={css.flexRow} style={{ flexWrap: 'wrap', alignItems: 'flex-start' }}>
+                        <div className={css.flexRow} style={{
+                            flexWrap: 'wrap', alignItems: 'flex-start',
+                            flexDirection: mobile ? 'column' : 'row',
+                        }}>
                             {filtered.map(pkg => (
                                 <PackageCard
                                     key={pkg.name}
                                     pkg={pkg}
+                                    compact={mobile}
                                     onLaunch={() => startWebuiForPackage(pkg.name)}
                                     onUpgrade={() => this.upgrade(pkg.name)}
                                     onUninstall={() => this.uninstall(pkg.name)}
@@ -945,18 +1132,27 @@ import2env('partic2/packageManager/registry');`,
 
                 {/* Status bar */}
                 <div className={css.flexRow} style={{
-                    alignItems: 'center', gap: '8px', padding: '8px 16px',
+                    alignItems: 'center', gap: '8px', padding: mobile ? '4px 10px' : '8px 16px',
                     background: theme.cardBg, borderTop: '1px solid ' + theme.border,
-                    fontSize: '12px',
+                    fontSize: mobile ? '11px' : '12px',
                 }}>
                     <div style={{
-                        width: '8px', height: '8px', borderRadius: '50%',
+                        width: '8px', height: '8px', borderRadius: '50%', flexShrink: 0,
                         background: this.state.statusKind === 'error' ? theme.danger
                             : busy ? theme.warning : theme.success,
                     }} />
-                    <div style={{ color: this.state.statusKind === 'error' ? theme.danger : theme.textMuted }}>
+                    <div style={{
+                        color: this.state.statusKind === 'error' ? theme.danger : theme.textMuted,
+                        flexGrow: 1, minWidth: 0,
+                        ...(mobile ? { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } : {}),
+                    }}>
                         {this.state.statusText}
                     </div>
+                    {mobile && (
+                        <div style={{ color: theme.textMuted, flexShrink: 0 }}>
+                            {filtered.length} {i18n.packages}
+                        </div>
+                    )}
                 </div>
             </div>
         )
@@ -1046,6 +1242,7 @@ export let webuiStartupExecuteFunction = {
 
 export async function main(cmd: string) {
     if (cmd == 'webui') {
+        useDeviceWidth()
         openNewWindowPipeline.arr().unshift({name:__name__+'.useStyledWindow',handler:(context)=>{
             if(context.request.WindowComponentClass==undefined){
                 context.request.WindowComponentClass=StyledWindow;
