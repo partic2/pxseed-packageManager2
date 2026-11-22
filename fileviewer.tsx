@@ -49,6 +49,7 @@ let i18n = {
     editPath: 'Edit Path',
     go: 'Go',
     cancel: 'Cancel',
+    multiSelect: 'Multi-select',
     invalidPath: 'Cannot open path',
 }
 
@@ -284,13 +285,18 @@ interface FileExplorerState {
     renamingPath: string | null
     pathEditing: boolean
     pathInput: string
+    isMobile: boolean
+    moreMenuOpen: boolean
+    multiSelectMode: boolean
 }
 
 export class FileExplorer extends React.Component<{ fs: SimpleFileSystem; initPath?: string; title?: string }, FileExplorerState> {
     rref = {
         filterInput: new ReactRefEx<HTMLInputElement>(),
         pathInput: new ReactRefEx<HTMLInputElement>(),
+        root: new ReactRefEx<HTMLDivElement>(),
     }
+    private resizeObserver: ResizeObserver | null = null
     clipboard = { paths: [] as string[], mode: 'copy' as 'copy' | 'cut' }
     history: string[] = []
     lastClickedPath: string | null = null
@@ -335,17 +341,47 @@ export class FileExplorer extends React.Component<{ fs: SimpleFileSystem; initPa
             renamingPath: null,
             pathEditing: false,
             pathInput: '',
+            isMobile: window.innerWidth < 800,
+            moreMenuOpen: false,
+            multiSelectMode: false,
         })
+    }
+
+    private updateMobileState(width: number) {
+        let isMobile = width < 800
+        if (isMobile !== this.state.isMobile) this.setState({ isMobile, moreMenuOpen: false })
+    }
+    onWindowResize = () => {
+        let el = this.rref.root.current
+        this.updateMobileState(el != null ? el.clientWidth : window.innerWidth)
     }
 
     get fs() { return this.props.fs }
 
     async componentDidMount() {
+        let el = this.rref.root.current
+        if (el != null) {
+            this.updateMobileState(el.clientWidth)
+            if (typeof ResizeObserver !== 'undefined') {
+                this.resizeObserver = new ResizeObserver(entries => {
+                    let width = entries[0]?.contentRect.width
+                    if (width != null) this.updateMobileState(width)
+                })
+                this.resizeObserver.observe(el)
+            }
+        }
+        window.addEventListener('resize', this.onWindowResize)
         try {
             await this.openPath(this.props.initPath ?? '')
         } catch (err: any) {
             throwIfAbortError(err)
         }
+    }
+
+    componentWillUnmount() {
+        this.resizeObserver?.disconnect()
+        this.resizeObserver = null
+        window.removeEventListener('resize', this.onWindowResize)
     }
 
     // ---- Navigation -------------------------------------------------------
@@ -704,6 +740,12 @@ export class FileExplorer extends React.Component<{ fs: SimpleFileSystem; initPa
     }
 
     onItemClick(filePath: string, ev: any) {
+        // 多选模式下单击即切换选中状态（移动端无 Ctrl 键）
+        if (this.state.multiSelectMode) {
+            this.lastClickedPath = filePath
+            this.onSelect(filePath, true)
+            return
+        }
         let ctrl = ev.ctrlKey || ev.metaKey
         let shift = ev.shiftKey
 
@@ -768,8 +810,81 @@ export class FileExplorer extends React.Component<{ fs: SimpleFileSystem; initPa
         )
     }
 
+    renderMoreMenu(hasSel: boolean) {
+        let items: { label: string; icon: Parameters<typeof getIconUrl>[0]; action: () => void; disabled?: boolean; danger?: boolean }[] = [
+            { label: i18n.rename, icon: 'edit-2.svg', action: () => this.doRename(), disabled: !hasSel },
+            { label: i18n.delete, icon: 'trash-2.svg', action: () => this.doDelete(), disabled: !hasSel, danger: true },
+            { label: i18n.copy, icon: 'copy.svg', action: () => this.doCopy(), disabled: !hasSel },
+            { label: i18n.cut, icon: 'scissors.svg', action: () => this.doCut(), disabled: !hasSel },
+            { label: i18n.paste, icon: 'clipboard.svg', action: () => this.doPaste(), disabled: this.clipboard.paths.length === 0 },
+            { label: i18n.newFolderItem, icon: 'folder-plus.svg', action: () => this.doNewFolder() },
+            { label: i18n.selectAll, icon: 'check-square.svg', action: () => this.doSelectAll() },
+        ]
+        return (
+            <div>
+                <div style={{ position: 'fixed', inset: 0, zIndex: 999 }}
+                    onPointerDown={() => this.setState({ moreMenuOpen: false })} />
+                <div style={{
+                    position: 'absolute', right: '8px', top: '100%', zIndex: 1000,
+                    background: theme.cardBg, border: '1px solid ' + theme.border,
+                    borderRadius: theme.radius, boxShadow: '0 6px 20px rgba(15,23,42,0.18)',
+                    padding: '4px', minWidth: '160px', display: 'flex', flexDirection: 'column',
+                }}>
+                    {items.map(t1 => (
+                        <button key={t1.label} disabled={t1.disabled}
+                            onClick={() => { this.setState({ moreMenuOpen: false }); t1.action() }}
+                            style={{
+                                display: 'flex', alignItems: 'center', gap: '8px',
+                                background: 'transparent', border: 'none', borderRadius: theme.radiusSm,
+                                padding: '9px 10px', fontSize: '13px',
+                                color: t1.danger ? theme.danger : theme.text,
+                                cursor: 'pointer', textAlign: 'left', whiteSpace: 'nowrap',
+                                opacity: t1.disabled ? 0.4 : 1,
+                            }}>
+                            <img src={getIconUrl(t1.icon)} style={icon16} />{t1.label}
+                        </button>
+                    ))}
+                </div>
+            </div>
+        )
+    }
+
     renderToolbar() {
         let hasSel = this.state.selected.size > 0
+        if (this.state.isMobile) {
+            return (
+                <div className={css.flexRow} style={{
+                    position: 'relative', alignItems: 'center', gap: '6px', padding: '6px 10px',
+                    background: theme.cardBg, borderBottom: '1px solid ' + theme.border, flexWrap: 'nowrap',
+                }}>
+                    <button onClick={() => this.goBack()} style={toolBtn} disabled={this.history.length === 0} title={i18n.back}>
+                        <img src={getIconUrl('arrow-left.svg')} style={icon16} />
+                    </button>
+                    <button onClick={() => this.doRefresh()} style={toolBtn} title={i18n.refresh}>
+                        <img src={getIconUrl('refresh-cw.svg')} style={icon16} />
+                    </button>
+                    <button onClick={() => this.doNew()} style={toolBtn} title={i18n.newFile}>
+                        <img src={getIconUrl('plus.svg')} style={icon16} />
+                    </button>
+                    <button onClick={() => this.doUpload()} style={toolBtn} title={i18n.upload}>
+                        <img src={getIconUrl('upload.svg')} style={icon16} />
+                    </button>
+                    <button
+                        onClick={() => this.setState({ multiSelectMode: !this.state.multiSelectMode })}
+                        style={this.state.multiSelectMode
+                            ? { ...toolBtn, background: theme.primarySoft, borderColor: theme.primary } : toolBtn}
+                        title={i18n.multiSelect}
+                    >
+                        <img src={getIconUrl('check-square.svg')} style={icon16} />
+                    </button>
+                    <span style={{ flexGrow: 1 }} />
+                    <button onClick={() => this.setState({ moreMenuOpen: !this.state.moreMenuOpen })} style={toolBtn} title={i18n.actions}>
+                        <img src={getIconUrl('more-vertical.svg')} style={icon16} />
+                    </button>
+                    {this.state.moreMenuOpen && this.renderMoreMenu(hasSel)}
+                </div>
+            )
+        }
         return (
             <div className={css.flexRow} style={{
                 alignItems: 'center', gap: '6px', padding: '8px 12px',
@@ -854,7 +969,10 @@ export class FileExplorer extends React.Component<{ fs: SimpleFileSystem; initPa
                 onRenameCommit={(newName) => this.commitRename(full, newName)}
                 onRenameCancel={() => this.setState({ renamingPath: null })}
                 onClick={(ev) => { if (isParent) { this.openPath(this.getParentPath(this.state.currPath)) } else { this.onItemClick(full, ev) } }}
-                onOpen={() => this.openPath(isParent ? this.getParentPath(this.state.currPath) : full)}
+                onOpen={() => {
+                    if (isParent) this.openPath(this.getParentPath(this.state.currPath))
+                    else if (!this.state.multiSelectMode) this.openPath(full)
+                }}
                 onContextMenu={(ev) => { if (!isParent) { this.showItemContextMenu(full, c.type, ev) } }}
             />
         )
@@ -863,24 +981,28 @@ export class FileExplorer extends React.Component<{ fs: SimpleFileSystem; initPa
     render() {
         let list = this.sortedChildren()
         let showParent = this.state.currPath !== ''
+        let mobile = this.state.isMobile
         return (
-            <div className={css.flexColumn} style={{ height: '100%', background: theme.pageBg, color: theme.text, fontFamily: 'system-ui, -apple-system, Segoe UI, Arial, sans-serif' }}>
+            <div ref={this.rref.root} className={css.flexColumn} style={{ height: '100%', background: theme.pageBg, color: theme.text, fontFamily: 'system-ui, -apple-system, Segoe UI, Arial, sans-serif' }}>
                 {/* Title bar */}
                 <div className={css.flexRow} style={{
-                    alignItems: 'center', padding: '10px 12px', gap: '10px',
+                    alignItems: 'center', padding: mobile ? '8px 10px' : '10px 12px', gap: mobile ? '0' : '10px',
                     background: theme.cardBg, borderBottom: '1px solid ' + theme.border,
                 }}>
-                    <div style={{
-                        width: '28px', height: '28px', borderRadius: theme.radiusSm, background: theme.primary,
-                        display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0,
-                    }}>
-                        <img src={getIconUrl('folder.svg')} style={{ width: '18px', height: '18px', filter: 'brightness(0) invert(1)' }} />
-                    </div>
-                    <div style={{ fontSize: '15px', fontWeight: 700 }}>{this.props.title ?? i18n.fileExplorer}</div>
-                    <div style={{ flexGrow: 1 }} />
+                    {!mobile && (
+                        <div style={{
+                            width: '28px', height: '28px', borderRadius: theme.radiusSm, background: theme.primary,
+                            display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0,
+                        }}>
+                            <img src={getIconUrl('folder.svg')} style={{ width: '18px', height: '18px', filter: 'brightness(0) invert(1)' }} />
+                        </div>
+                    )}
+                    {!mobile && <div style={{ fontSize: '15px', fontWeight: 700 }}>{this.props.title ?? i18n.fileExplorer}</div>}
+                    {!mobile && <div style={{ flexGrow: 1 }} />}
                     <div className={css.flexRow} style={{
                         alignItems: 'center', background: '#fff', border: '1px solid ' + theme.borderStrong,
-                        borderRadius: theme.radiusSm, padding: '0 8px', maxWidth: '300px', flex: '1 1 180px',
+                        borderRadius: theme.radiusSm, padding: '0 8px',
+                        maxWidth: mobile ? 'none' : '300px', flex: mobile ? '1 1 auto' : '1 1 180px',
                     }}>
                         <img src={getIconUrl('search.svg')} style={{ width: '14px', height: '14px', opacity: 0.5 }} />
                         <input
@@ -899,7 +1021,7 @@ export class FileExplorer extends React.Component<{ fs: SimpleFileSystem; initPa
                 {/* Breadcrumb / path input */}
                 {this.state.pathEditing ? (
                     <div className={css.flexRow} style={{
-                        alignItems: 'center', gap: '6px', padding: '6px 12px',
+                        alignItems: 'center', gap: '6px', padding: mobile ? '4px 10px' : '6px 12px',
                         background: theme.cardBg, borderBottom: '1px solid ' + theme.border,
                     }}>
                         <input
@@ -927,7 +1049,7 @@ export class FileExplorer extends React.Component<{ fs: SimpleFileSystem; initPa
                     </div>
                 ) : (
                     <div className={css.flexRow} style={{
-                        alignItems: 'center', gap: '6px', padding: '6px 12px',
+                        alignItems: 'center', gap: '6px', padding: mobile ? '4px 10px' : '6px 12px',
                         background: theme.cardBg, borderBottom: '1px solid ' + theme.border,
                     }}>
                         <div style={{ flexGrow: 1, minWidth: 0 }}>{this.renderBreadcrumb()}</div>
