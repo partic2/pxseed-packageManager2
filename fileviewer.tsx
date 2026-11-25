@@ -1,6 +1,6 @@
 import * as React from 'preact'
 import { SimpleFileSystem } from 'partic2/CodeRunner/JsEnviron'
-import { ReactRefEx, css } from 'partic2/pComponentUi/domui'
+import { ReactRefEx, css, JsxClassComponent } from 'partic2/pComponentUi/domui'
 import { requirejs, throwIfAbortError } from 'partic2/jsutils1/base'
 import { path, selectFile, RequestDownload } from 'partic2/jsutils1/webutils'
 import { alert, confirm, prompt } from 'partic2/pComponentUi/window'
@@ -271,31 +271,32 @@ fileHandlerRegistry.register(new DownloadFileHandler())
 // ---------------------------------------------------------------------------
 // FileExplorer (the explorer)
 // ---------------------------------------------------------------------------
-interface FileExplorerState {
-    currPath: string
-    children: { name: string; type: 'dir' | 'file' }[]
-    selected: Set<string>
-    filter: string
-    sortBy: 'name' | 'size' | 'mtime'
-    sortAsc: boolean
-    statusText: string
-    contextMenu: { x: number; y: number; targetPath?: string; targetType?: 'dir' | 'file' } | null
-    sizeWidth: number
-    modifiedWidth: number
-    renamingPath: string | null
-    pathEditing: boolean
-    pathInput: string
-    isMobile: boolean
-    moreMenuOpen: boolean
-    multiSelectMode: boolean
-}
+export class FileExplorer extends JsxClassComponent<{ fs: SimpleFileSystem; initPath?: string; title?: string }> {
+    // props (synced to fields by JsxClassComponent)
+    fs!: SimpleFileSystem
+    initPath?: string
+    title?: string
 
-export class FileExplorer extends React.Component<{ fs: SimpleFileSystem; initPath?: string; title?: string }, FileExplorerState> {
-    rref = {
-        filterInput: new ReactRefEx<HTMLInputElement>(),
-        pathInput: new ReactRefEx<HTMLInputElement>(),
-        root: new ReactRefEx<HTMLDivElement>(),
-    }
+    // state (synced to fields via setState)
+    currPath: string = ''
+    children: { name: string; type: 'dir' | 'file' }[] = []
+    selected: Set<string> = new Set()
+    filter: string = ''
+    sortBy: 'name' | 'size' | 'mtime' = 'name'
+    sortAsc: boolean = true
+    statusText: string = ''
+    contextMenu: { x: number; y: number; targetPath?: string; targetType?: 'dir' | 'file' } | null = null
+    sizeWidth: number = 90
+    modifiedWidth: number = 150
+    renamingPath: string | null = null
+    pathEditing: boolean = false
+    pathInput: string = ''
+    isMobile: boolean = window.innerWidth < 800
+    moreMenuOpen: boolean = false
+    multiSelectMode: boolean = false
+    reactFilterInput= new ReactRefEx<HTMLInputElement>()
+    reactPathInput= new ReactRefEx<HTMLInputElement>()
+    reactRoot= new ReactRefEx<HTMLDivElement>()
     private resizeObserver: ResizeObserver | null = null
     clipboard = { paths: [] as string[], mode: 'copy' as 'copy' | 'cut' }
     history: string[] = []
@@ -307,7 +308,7 @@ export class FileExplorer extends React.Component<{ fs: SimpleFileSystem; initPa
     startResize(col: 'size' | 'modified', ev: any) {
         ev.preventDefault()
         ev.stopPropagation()
-        let startWidth = col === 'size' ? this.state.sizeWidth : this.state.modifiedWidth
+        let startWidth = col === 'size' ? this.sizeWidth : this.modifiedWidth
         this.resizing = { col, startX: ev.clientX, startWidth }
         let onMove = (e: PointerEvent) => {
             if (!this.resizing) return
@@ -325,41 +326,17 @@ export class FileExplorer extends React.Component<{ fs: SimpleFileSystem; initPa
         document.addEventListener('pointerup', onUp)
     }
 
-    constructor(props: any, ctx: any) {
-        super(props, ctx)
-        this.setState({
-            currPath: '',
-            children: [],
-            selected: new Set(),
-            filter: '',
-            sortBy: 'name',
-            sortAsc: true,
-            statusText: '',
-            contextMenu: null,
-            sizeWidth: 90,
-            modifiedWidth: 150,
-            renamingPath: null,
-            pathEditing: false,
-            pathInput: '',
-            isMobile: window.innerWidth < 800,
-            moreMenuOpen: false,
-            multiSelectMode: false,
-        })
-    }
-
     private updateMobileState(width: number) {
         let isMobile = width < 800
-        if (isMobile !== this.state.isMobile) this.setState({ isMobile, moreMenuOpen: false })
+        if (isMobile !== this.isMobile) this.setState({ isMobile, moreMenuOpen: false })
     }
     onWindowResize = () => {
-        let el = this.rref.root.current
+        let el = this.reactRoot.current
         this.updateMobileState(el != null ? el.clientWidth : window.innerWidth)
     }
 
-    get fs() { return this.props.fs }
-
     async componentDidMount() {
-        let el = this.rref.root.current
+        let el = this.reactRoot.current
         if (el != null) {
             this.updateMobileState(el.clientWidth)
             if (typeof ResizeObserver !== 'undefined') {
@@ -372,7 +349,7 @@ export class FileExplorer extends React.Component<{ fs: SimpleFileSystem; initPa
         }
         window.addEventListener('resize', this.onWindowResize)
         try {
-            await this.openPath(this.props.initPath ?? '')
+            await this.openPath(this.initPath ?? '')
         } catch (err: any) {
             throwIfAbortError(err)
         }
@@ -385,7 +362,7 @@ export class FileExplorer extends React.Component<{ fs: SimpleFileSystem; initPa
     }
 
     // ---- Navigation -------------------------------------------------------
-    protected getParentPath(p: string): string {
+    getParentPath(p: string): string {
         let i = p.lastIndexOf('/')
         if (i < 0) return ''
         return p.substring(0, i)
@@ -407,15 +384,15 @@ export class FileExplorer extends React.Component<{ fs: SimpleFileSystem; initPa
             throwIfAbortError(err)
         }
         if (opts?.noHistory !== true) {
-            if (this.history[this.history.length - 1] !== this.state.currPath && this.state.currPath !== p) {
-                this.history.push(this.state.currPath)
+            if (this.history[this.history.length - 1] !== this.currPath && this.currPath !== p) {
+                this.history.push(this.currPath)
                 if (this.history.length > 50) this.history.shift()
             }
         }
         let restoreFocus = this.filterFocused || (this.filterBlurTime > 0 && Date.now() - this.filterBlurTime < 600)
         this.setState({ currPath: p, children, selected: new Set(), filter: '' }, () => {
             if (restoreFocus) {
-                requestAnimationFrame(() => this.rref.filterInput.current?.focus())
+                requestAnimationFrame(() => this.reactFilterInput.current?.focus())
             }
         })
         this.lastClickedPath = null
@@ -429,10 +406,10 @@ export class FileExplorer extends React.Component<{ fs: SimpleFileSystem; initPa
     startEditPath() {
         this.setState({
             pathEditing: true,
-            pathInput: this.state.currPath === '' ? '/' : this.state.currPath,
+            pathInput: this.currPath === '' ? '/' : this.currPath,
         }, () => {
             requestAnimationFrame(() => {
-                let inp = this.rref.pathInput.current
+                let inp = this.reactPathInput.current
                 if (inp != null) { inp.focus(); inp.select() }
             })
         })
@@ -443,7 +420,7 @@ export class FileExplorer extends React.Component<{ fs: SimpleFileSystem; initPa
     }
 
     async jumpToPath() {
-        let raw = this.state.pathInput.trim()
+        let raw = this.pathInput.trim()
         let p = raw
         if (p === '') p = '/'
         if (!p.startsWith('/')) p = '/' + p
@@ -464,7 +441,7 @@ export class FileExplorer extends React.Component<{ fs: SimpleFileSystem; initPa
             throwIfAbortError(err)
             await alert(`${i18n.invalidPath}: ${p}`)
             requestAnimationFrame(() => {
-                let inp = this.rref.pathInput.current
+                let inp = this.reactPathInput.current
                 if (inp != null) { inp.focus(); inp.select() }
             })
         }
@@ -521,7 +498,7 @@ export class FileExplorer extends React.Component<{ fs: SimpleFileSystem; initPa
     }
 
     // ---- Actions ----------------------------------------------------------
-    async doRefresh() { await this.openPath(this.state.currPath, { noHistory: true }) }
+    async doRefresh() { await this.openPath(this.currPath, { noHistory: true }) }
 
     async doNew() {
         let form1 = new ReactRefEx<SimpleReactForm1>()
@@ -540,7 +517,7 @@ export class FileExplorer extends React.Component<{ fs: SimpleFileSystem; initPa
         ;(await form1.waitValid()).value = { isDir: false, name: 'untitled' }
         if (await dlg.response.get() === 'ok') {
             let { isDir, name } = (await form1.waitValid()).value
-            let full = path.join(this.state.currPath, name)
+            let full = path.join(this.currPath, name)
             if (isDir) await this.fs.mkdir(full)
             else await this.fs.writeAll(full, new Uint8Array(0))
             await this.doRefresh()
@@ -549,8 +526,8 @@ export class FileExplorer extends React.Component<{ fs: SimpleFileSystem; initPa
     }
 
     doRename() {
-        if (this.state.selected.size === 0) { return }
-        let target = Array.from(this.state.selected)[0]
+        if (this.selected.size === 0) { return }
+        let target = Array.from(this.selected)[0]
         this.setState({ renamingPath: target })
     }
 
@@ -560,7 +537,7 @@ export class FileExplorer extends React.Component<{ fs: SimpleFileSystem; initPa
         newName = newName.trim()
         if (!newName || newName === oldName) return
         try {
-            await this.fs.rename(oldPath, path.join(this.state.currPath, newName))
+            await this.fs.rename(oldPath, path.join(this.currPath, newName))
             await this.doRefresh()
         } catch (err: any) {
             throwIfAbortError(err)
@@ -569,9 +546,9 @@ export class FileExplorer extends React.Component<{ fs: SimpleFileSystem; initPa
     }
 
     async doDelete() {
-        if (this.state.selected.size === 0) { await alert('No file selected'); return }
-        if ((await confirm(`${i18n.confirmDelete} (${this.state.selected.size})`)) !== 'ok') return
-        for (let p of this.state.selected) {
+        if (this.selected.size === 0) { await alert('No file selected'); return }
+        if ((await confirm(`${i18n.confirmDelete} (${this.selected.size})`)) !== 'ok') return
+        for (let p of this.selected) {
             await this.fs.delete2(p)
         }
         await this.doRefresh()
@@ -583,24 +560,24 @@ export class FileExplorer extends React.Component<{ fs: SimpleFileSystem; initPa
             for (let i = 0; i < selected.length; i++) {
                 let data = await selected.item(i)!.arrayBuffer()
                 let name = selected.item(i)!.name
-                await this.fs.writeAll(path.join(this.state.currPath, name), new Uint8Array(data!))
+                await this.fs.writeAll(path.join(this.currPath, name), new Uint8Array(data!))
             }
         }
         await this.doRefresh()
     }
 
     doCopy() {
-        this.clipboard.paths = Array.from(this.state.selected)
+        this.clipboard.paths = Array.from(this.selected)
         this.clipboard.mode = 'copy'
     }
     doCut() {
-        this.clipboard.paths = Array.from(this.state.selected)
+        this.clipboard.paths = Array.from(this.selected)
         this.clipboard.mode = 'cut'
     }
     async doPaste() {
         for (let src of this.clipboard.paths) {
             let name = src.substring(src.lastIndexOf('/') + 1)
-            let dst = path.join(this.state.currPath, name)
+            let dst = path.join(this.currPath, name)
             if (dst === src) dst = dst + '_Copy'
             if (this.clipboard.mode === 'cut') {
                 await this.fs.rename(src, dst)
@@ -635,14 +612,14 @@ export class FileExplorer extends React.Component<{ fs: SimpleFileSystem; initPa
 
     // ---- Context menu -----------------------------------------------------
     closeContextMenu() {
-        if (this.state.contextMenu != null) this.setState({ contextMenu: null })
+        if (this.contextMenu != null) this.setState({ contextMenu: null })
     }
 
     showItemContextMenu(targetPath: string, targetType: 'dir' | 'file', ev: any) {
         ev.preventDefault()
         ev.stopPropagation()
         // Select the item if not already selected
-        if (!this.state.selected.has(targetPath)) {
+        if (!this.selected.has(targetPath)) {
             this.onSelect(targetPath, false)
         }
         this.setState({
@@ -671,7 +648,7 @@ export class FileExplorer extends React.Component<{ fs: SimpleFileSystem; initPa
         if (await dlg.response.get() === 'ok') {
             let name = (await input.waitValid()).value
             if (name) {
-                await this.fs.writeAll(path.join(this.state.currPath, name), new Uint8Array(0))
+                await this.fs.writeAll(path.join(this.currPath, name), new Uint8Array(0))
                 await this.doRefresh()
             }
         }
@@ -688,7 +665,7 @@ export class FileExplorer extends React.Component<{ fs: SimpleFileSystem; initPa
         if (await dlg.response.get() === 'ok') {
             let name = (await input.waitValid()).value
             if (name) {
-                await this.fs.mkdir(path.join(this.state.currPath, name))
+                await this.fs.mkdir(path.join(this.currPath, name))
                 await this.doRefresh()
             }
         }
@@ -704,8 +681,8 @@ export class FileExplorer extends React.Component<{ fs: SimpleFileSystem; initPa
 
     doSelectAll() {
         let sel = new Set<string>()
-        for (let c of this.state.children) {
-            sel.add(path.join(this.state.currPath, c.name))
+        for (let c of this.children) {
+            sel.add(path.join(this.currPath, c.name))
         }
         this.setState({ selected: sel })
     }
@@ -729,7 +706,7 @@ export class FileExplorer extends React.Component<{ fs: SimpleFileSystem; initPa
 
     // ---- Selection --------------------------------------------------------
     onSelect(filePath: string, multi: boolean) {
-        let sel = new Set(this.state.selected)
+        let sel = new Set(this.selected)
         if (multi) {
             if (sel.has(filePath)) sel.delete(filePath); else sel.add(filePath)
         } else {
@@ -741,7 +718,7 @@ export class FileExplorer extends React.Component<{ fs: SimpleFileSystem; initPa
 
     onItemClick(filePath: string, ev: any) {
         // 多选模式下单击即切换选中状态（移动端无 Ctrl 键）
-        if (this.state.multiSelectMode) {
+        if (this.multiSelectMode) {
             this.lastClickedPath = filePath
             this.onSelect(filePath, true)
             return
@@ -751,13 +728,13 @@ export class FileExplorer extends React.Component<{ fs: SimpleFileSystem; initPa
 
         if (shift && this.lastClickedPath != null) {
             // Range select between lastClickedPath and filePath (based on current visible order)
-            let visible = this.sortedChildren().map(c => path.join(this.state.currPath, c.name))
+            let visible = this.sortedChildren().map(c => path.join(this.currPath, c.name))
             let anchorIdx = visible.indexOf(this.lastClickedPath)
             let targetIdx = visible.indexOf(filePath)
             if (anchorIdx >= 0 && targetIdx >= 0) {
                 let [start, end] = anchorIdx < targetIdx ? [anchorIdx, targetIdx] : [targetIdx, anchorIdx]
                 let range = visible.slice(start, end + 1)
-                let sel = ctrl ? new Set(this.state.selected) : new Set<string>()
+                let sel = ctrl ? new Set(this.selected) : new Set<string>()
                 for (let p of range) sel.add(p)
                 this.setState({ selected: sel })
                 return
@@ -769,32 +746,32 @@ export class FileExplorer extends React.Component<{ fs: SimpleFileSystem; initPa
     }
 
     // ---- Sorting ----------------------------------------------------------
-    setSort(by: FileExplorerState['sortBy']) {
-        if (this.state.sortBy === by) {
-            this.setState({ sortAsc: !this.state.sortAsc })
+    setSort(by: 'name' | 'size' | 'mtime') {
+        if (this.sortBy === by) {
+            this.setState({ sortAsc: !this.sortAsc })
         } else {
             this.setState({ sortBy: by, sortAsc: true })
         }
     }
 
     sortedChildren(): { name: string; type: 'dir' | 'file' }[] {
-        let list = this.state.children.slice()
-        let kw = this.state.filter.trim().toLowerCase()
+        let list = this.children.slice()
+        let kw = this.filter.trim().toLowerCase()
         if (kw !== '') list = list.filter(c => c.name.toLowerCase().includes(kw))
         list.sort((a, b) => {
             // dirs first
             if (a.type !== b.type) return a.type === 'dir' ? -1 : 1
             let cmp = 0
-            if (this.state.sortBy === 'name') cmp = a.name.localeCompare(b.name)
+            if (this.sortBy === 'name') cmp = a.name.localeCompare(b.name)
             else cmp = 0 // size/mtime require stat; fall back to name
-            return this.state.sortAsc ? cmp : -cmp
+            return this.sortAsc ? cmp : -cmp
         })
         return list
     }
 
     // ---- Render -----------------------------------------------------------
     renderBreadcrumb() {
-        let p = this.state.currPath
+        let p = this.currPath
         let parts = p === '' ? [] : p.split('/').filter(Boolean)
         return (
             <div className={css.flexRow} style={{ alignItems: 'center', gap: '2px', flexWrap: 'wrap', fontSize: '13px' }}>
@@ -850,8 +827,8 @@ export class FileExplorer extends React.Component<{ fs: SimpleFileSystem; initPa
     }
 
     renderToolbar() {
-        let hasSel = this.state.selected.size > 0
-        if (this.state.isMobile) {
+        let hasSel = this.selected.size > 0
+        if (this.isMobile) {
             return (
                 <div className={css.flexRow} style={{
                     position: 'relative', alignItems: 'center', gap: '6px', padding: '6px 10px',
@@ -870,18 +847,18 @@ export class FileExplorer extends React.Component<{ fs: SimpleFileSystem; initPa
                         <img src={getIconUrl('upload.svg')} style={icon16} />
                     </button>
                     <button
-                        onClick={() => this.setState({ multiSelectMode: !this.state.multiSelectMode })}
-                        style={this.state.multiSelectMode
+                        onClick={() => this.setState({ multiSelectMode: !this.multiSelectMode })}
+                        style={this.multiSelectMode
                             ? { ...toolBtn, background: theme.primarySoft, borderColor: theme.primary } : toolBtn}
                         title={i18n.multiSelect}
                     >
                         <img src={getIconUrl('check-square.svg')} style={icon16} />
                     </button>
                     <span style={{ flexGrow: 1 }} />
-                    <button onClick={() => this.setState({ moreMenuOpen: !this.state.moreMenuOpen })} style={toolBtn} title={i18n.actions}>
+                    <button onClick={() => this.setState({ moreMenuOpen: !this.moreMenuOpen })} style={toolBtn} title={i18n.actions}>
                         <img src={getIconUrl('more-vertical.svg')} style={icon16} />
                     </button>
-                    {this.state.moreMenuOpen && this.renderMoreMenu(hasSel)}
+                    {this.moreMenuOpen && this.renderMoreMenu(hasSel)}
                 </div>
             )
         }
@@ -919,9 +896,9 @@ export class FileExplorer extends React.Component<{ fs: SimpleFileSystem; initPa
     }
 
     renderHeaderRow() {
-        let arrow = (by: string) => this.state.sortBy === by ? (this.state.sortAsc ? ' ▲' : ' ▼') : ''
-        let sw = this.state.sizeWidth
-        let mw = this.state.modifiedWidth
+        let arrow = (by: string) => this.sortBy === by ? (this.sortAsc ? ' ▲' : ' ▼') : ''
+        let sw = this.sizeWidth
+        let mw = this.modifiedWidth
         return (
             <div className={css.flexRow} style={{
                 padding: '6px 12px', borderBottom: '1px solid ' + theme.border,
@@ -950,11 +927,12 @@ export class FileExplorer extends React.Component<{ fs: SimpleFileSystem; initPa
             </div>
         )
     }
-
+    cancelRename() {
+        this.setState({ renamingPath: null })
+    }
     renderFileItem(c: { name: string; type: 'dir' | 'file' }) {
-        let full = path.join(this.state.currPath, c.name)
-        let selected = this.state.selected.has(full)
-        let isParent = c.name === '..'
+        let full = path.join(this.currPath, c.name)
+        let selected = this.selected.has(full)
         return (
             <FileRow
                 key={full}
@@ -963,27 +941,19 @@ export class FileExplorer extends React.Component<{ fs: SimpleFileSystem; initPa
                 fullPath={full}
                 selected={selected}
                 fs={this.fs}
-                sizeWidth={this.state.sizeWidth}
-                modifiedWidth={this.state.modifiedWidth}
-                isRenaming={this.state.renamingPath === full}
-                onRenameCommit={(newName) => this.commitRename(full, newName)}
-                onRenameCancel={() => this.setState({ renamingPath: null })}
-                onClick={(ev) => { if (isParent) { this.openPath(this.getParentPath(this.state.currPath)) } else { this.onItemClick(full, ev) } }}
-                onOpen={() => {
-                    if (isParent) this.openPath(this.getParentPath(this.state.currPath))
-                    else if (!this.state.multiSelectMode) this.openPath(full)
-                }}
-                onContextMenu={(ev) => { if (!isParent) { this.showItemContextMenu(full, c.type, ev) } }}
+                sizeWidth={this.sizeWidth}
+                modifiedWidth={this.modifiedWidth}
+                isRenaming={this.renamingPath === full}
             />
         )
     }
 
-    render() {
+    jsx() {
         let list = this.sortedChildren()
-        let showParent = this.state.currPath !== ''
-        let mobile = this.state.isMobile
+        let showParent = this.currPath !== ''
+        let mobile = this.isMobile
         return (
-            <div ref={this.rref.root} className={css.flexColumn} style={{ height: '100%', background: theme.pageBg, color: theme.text, fontFamily: 'system-ui, -apple-system, Segoe UI, Arial, sans-serif' }}>
+            <div ref={this.reactRoot} className={css.flexColumn} style={{ height: '100%', background: theme.pageBg, color: theme.text, fontFamily: 'system-ui, -apple-system, Segoe UI, Arial, sans-serif' }}>
                 {/* Title bar */}
                 <div className={css.flexRow} style={{
                     alignItems: 'center', padding: mobile ? '8px 10px' : '10px 12px', gap: mobile ? '0' : '10px',
@@ -997,7 +967,7 @@ export class FileExplorer extends React.Component<{ fs: SimpleFileSystem; initPa
                             <img src={getIconUrl('folder.svg')} style={{ width: '18px', height: '18px', filter: 'brightness(0) invert(1)' }} />
                         </div>
                     )}
-                    {!mobile && <div style={{ fontSize: '15px', fontWeight: 700 }}>{this.props.title ?? i18n.fileExplorer}</div>}
+                    {!mobile && <div style={{ fontSize: '15px', fontWeight: 700 }}>{this.title ?? i18n.fileExplorer}</div>}
                     {!mobile && <div style={{ flexGrow: 1 }} />}
                     <div className={css.flexRow} style={{
                         alignItems: 'center', background: '#fff', border: '1px solid ' + theme.borderStrong,
@@ -1006,9 +976,9 @@ export class FileExplorer extends React.Component<{ fs: SimpleFileSystem; initPa
                     }}>
                         <img src={getIconUrl('search.svg')} style={{ width: '14px', height: '14px', opacity: 0.5 }} />
                         <input
-                            ref={this.rref.filterInput}
+                            ref={this.reactFilterInput}
                             type="text"
-                            value={this.state.filter}
+                            value={this.filter}
                             onInput={(e: any) => this.setState({ filter: e.currentTarget.value })}
                             onFocus={() => { this.filterFocused = true }}
                             onBlur={() => { this.filterFocused = false; this.filterBlurTime = Date.now() }}
@@ -1019,15 +989,15 @@ export class FileExplorer extends React.Component<{ fs: SimpleFileSystem; initPa
                 </div>
 
                 {/* Breadcrumb / path input */}
-                {this.state.pathEditing ? (
+                {this.pathEditing ? (
                     <div className={css.flexRow} style={{
                         alignItems: 'center', gap: '6px', padding: mobile ? '4px 10px' : '6px 12px',
                         background: theme.cardBg, borderBottom: '1px solid ' + theme.border,
                     }}>
                         <input
-                            ref={this.rref.pathInput}
+                            ref={this.reactPathInput}
                             type="text"
-                            value={this.state.pathInput}
+                            value={this.pathInput}
                             onInput={(e: any) => this.setState({ pathInput: e.currentTarget.value })}
                             onKeyDown={(e: any) => {
                                 if (e.key === 'Enter') this.jumpToPath()
@@ -1077,7 +1047,7 @@ export class FileExplorer extends React.Component<{ fs: SimpleFileSystem; initPa
                     padding: '6px 12px', fontSize: '11px', color: theme.textMuted,
                     background: theme.cardBg, borderTop: '1px solid ' + theme.border,
                 }}>
-                    {list.length} items{this.state.selected.size > 0 ? ` · ${this.state.selected.size} selected` : ''}
+                    {list.length} items{this.selected.size > 0 ? ` · ${this.selected.size} selected` : ''}
                     {this.clipboard.paths.length > 0 ? ` · clipboard: ${this.clipboard.paths.length} (${this.clipboard.mode})` : ''}
                 </div>
 
@@ -1088,7 +1058,7 @@ export class FileExplorer extends React.Component<{ fs: SimpleFileSystem; initPa
     }
 
     renderContextMenu() {
-        let cm = this.state.contextMenu
+        let cm = this.contextMenu
         if (cm == null) return null
         let isItem = cm.targetPath != null
         let isFile = cm.targetType === 'file'
@@ -1162,30 +1132,44 @@ interface FileRowProps {
     sizeWidth: number
     modifiedWidth: number
     isRenaming: boolean
-    onRenameCommit: (newName: string) => void
-    onRenameCancel: () => void
-    onClick: (ev: any) => void
-    onOpen: () => void
-    onContextMenu: (ev: any) => void
 }
 
-class FileRow extends React.Component<FileRowProps, { size: number; mtime: Date | null; editValue: string }> {
-    renameInput = React.createRef<HTMLInputElement>()
+class FileRow extends JsxClassComponent<FileRowProps> {
+    // props (synced to fields by JsxClassComponent)
+    name!: string
+    type!: 'dir' | 'file'
+    fullPath!: string
+    selected!: boolean
+    fs!: SimpleFileSystem
+    sizeWidth!: number
+    modifiedWidth!: number
+    isRenaming!: boolean
+    onRenameCommit!: (newName: string) => void
+    onRenameCancel!: () => void
+    onClick!: (ev: any) => void
+    onContextMenu!: (ev: any) => void
+
+    // state (synced to fields via setState)
+    size: number = -1
+    mtime: Date | null = null
+    editValue: string = ''
+
+    renameInput = new ReactRefEx<HTMLInputElement>()
     renameCancelled = false
     constructor(props: FileRowProps, ctx: any) {
         super(props, ctx)
-        this.setState({ size: -1, mtime: null, editValue: props.name })
+        this.editValue = props.name
     }
     async componentDidMount() {
         try {
-            let st = await this.props.fs.stat(this.props.fullPath)
+            let st = await this.fs.stat(this.fullPath)
             this.setState({ size: st.size, mtime: st.mtime })
         } catch { }
     }
     componentDidUpdate(prev: FileRowProps) {
-        if (this.props.isRenaming && !prev.isRenaming) {
+        if (this.isRenaming && !prev.isRenaming) {
             this.renameCancelled = false
-            this.setState({ editValue: this.props.name })
+            this.setState({ editValue: this.name })
             requestAnimationFrame(() => {
                 let el = this.renameInput.current as any
                 if (el) {
@@ -1197,19 +1181,44 @@ class FileRow extends React.Component<FileRowProps, { size: number; mtime: Date 
     }
     finishRename() {
         if (this.renameCancelled) return
-        this.props.onRenameCommit(this.state.editValue)
+        this.onRenameCommit(this.editValue)
     }
     cancelRename() {
         this.renameCancelled = true
-        this.props.onRenameCancel()
+        this.onRenameCancel()
     }
-    render() {
-        let { name, type, selected, onClick, isRenaming } = this.props
+    jsx() {
+        let { name, type, selected, onClick, isRenaming } = this
         return (
             <div
-                onClick={onClick}
-                onDblClick={() => this.props.onOpen()}
-                onContextMenu={(ev) => this.props.onContextMenu(ev)}
+                onClick={(ev)=>{
+                    onClick(ev);
+                    if(ev.defaultPrevented) return;
+                    let explorer=this.getAncestorJsxClassComponents({clazz:FileExplorer,count:1});
+                    if(explorer.length>0){
+                        if(this.name=='..'){
+                            explorer[0].openPath(explorer[0].getParentPath(this.fullPath))
+                        }
+                        explorer[0].onItemClick(this.fullPath,ev);
+                    }
+                }}
+                onDblClick={() => {
+                    let explorer=this.getAncestorJsxClassComponents({clazz:FileExplorer,count:1});
+                    if(explorer.length>0){
+                        if (this.name=='..'){
+                            explorer[0].openPath(explorer[0].getParentPath(this.fullPath))
+                        }
+                        else if (!explorer[0].multiSelectMode){
+                            explorer[0].openPath(this.fullPath)
+                        }
+                    }
+                }}
+                onContextMenu={(ev) => {
+                    let explorer=this.getAncestorJsxClassComponents({clazz:FileExplorer,count:1});
+                    if(explorer.length>0){
+                        explorer[0].showItemContextMenu(this.fullPath,this.type, ev);
+                    }
+                }}
                 style={{
                     display: 'flex', alignItems: 'center', padding: '6px 12px',
                     background: selected ? theme.selectedBg : 'transparent',
@@ -1226,7 +1235,7 @@ class FileRow extends React.Component<FileRowProps, { size: number; mtime: Date 
                         <input
                             ref={this.renameInput}
                             type="text"
-                            value={this.state.editValue}
+                            value={this.editValue}
                             onClick={(e) => e.stopPropagation()}
                             onInput={(e: any) => this.setState({ editValue: e.currentTarget.value })}
                             onKeyDown={(e: any) => {
@@ -1242,11 +1251,11 @@ class FileRow extends React.Component<FileRowProps, { size: number; mtime: Date 
                         />
                     ) : name}
                 </div>
-                <div style={{ width: this.props.sizeWidth + 'px', textAlign: 'right', color: theme.textMuted, fontSize: '12px', flexShrink: 0, boxSizing: 'border-box', borderRight: '1px solid ' + theme.border, paddingRight: '8px' }}>
-                    {type === 'dir' ? '—' : (this.state.size >= 0 ? formatSize(this.state.size) : '...')}
+                <div style={{ width: this.sizeWidth + 'px', textAlign: 'right', color: theme.textMuted, fontSize: '12px', flexShrink: 0, boxSizing: 'border-box', borderRight: '1px solid ' + theme.border, paddingRight: '8px' }}>
+                    {type === 'dir' ? '—' : (this.size >= 0 ? formatSize(this.size) : '...')}
                 </div>
-                <div style={{ width: this.props.modifiedWidth + 'px', color: theme.textMuted, fontSize: '12px', flexShrink: 0, boxSizing: 'border-box', paddingLeft: '8px' }}>
-                    {this.state.mtime ? formatDate(this.state.mtime) : '...'}
+                <div style={{ width: this.modifiedWidth + 'px', color: theme.textMuted, fontSize: '12px', flexShrink: 0, boxSizing: 'border-box', paddingLeft: '8px' }}>
+                    {this.mtime ? formatDate(this.mtime) : '...'}
                 </div>
             </div>
         )
@@ -1265,33 +1274,39 @@ interface ContextMenuItem {
     action?: () => void
 }
 
-class ContextMenu extends React.Component<{ x: number; y: number; items: ContextMenuItem[]; onClose: () => void }, {}> {
-    menuRef = React.createRef<HTMLDivElement>()
+class ContextMenu extends JsxClassComponent<{ x: number; y: number; items: ContextMenuItem[]; onClose: () => void }> {
+    // props (synced to fields by JsxClassComponent)
+    x!: number
+    y!: number
+    items!: ContextMenuItem[]
+    onClose!: () => void
+
+    menuRef = new ReactRefEx<HTMLDivElement>()
 
     componentDidMount() {
         document.addEventListener('pointerdown', this.handleOutsideClick)
         document.addEventListener('keydown', this.handleKeyDown)
-        document.addEventListener('scroll', this.props.onClose, true)
-        window.addEventListener('resize', this.props.onClose)
+        document.addEventListener('scroll', this.onClose, true)
+        window.addEventListener('resize', this.onClose)
     }
     componentWillUnmount() {
         document.removeEventListener('pointerdown', this.handleOutsideClick)
         document.removeEventListener('keydown', this.handleKeyDown)
-        document.removeEventListener('scroll', this.props.onClose, true)
-        window.removeEventListener('resize', this.props.onClose)
+        document.removeEventListener('scroll', this.onClose, true)
+        window.removeEventListener('resize', this.onClose)
     }
     handleOutsideClick = (ev: PointerEvent) => {
         let el = this.menuRef.current as any
         if (el && !el.contains(ev.target as Node)) {
-            this.props.onClose()
+            this.onClose()
         }
     }
     handleKeyDown = (ev: KeyboardEvent) => {
-        if (ev.key === 'Escape') this.props.onClose()
+        if (ev.key === 'Escape') this.onClose()
     }
 
-    render() {
-        let { x, y, items } = this.props
+    jsx() {
+        let { x, y, items } = this
         // Adjust position to keep within viewport
         let menuWidth = 220
         let menuHeight = items.length * 32 + 8
@@ -1299,7 +1314,7 @@ class ContextMenu extends React.Component<{ x: number; y: number; items: Context
         let top = Math.min(y, window.innerHeight - menuHeight - 8)
         return (
             <div
-                ref={this.menuRef as any}
+                ref={this.menuRef}
                 onClick={(e) => e.stopPropagation()}
                 onContextMenu={(e) => e.preventDefault()}
                 style={{
