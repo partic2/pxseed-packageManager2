@@ -1,5 +1,5 @@
 import * as React from 'preact'
-import { ReactRefEx, css } from 'partic2/pComponentUi/domui'
+import { ReactRefEx, css, JsxClassComponent } from 'partic2/pComponentUi/domui'
 import { openNewWindow } from 'partic2/pComponentUi/workspace'
 import { alert } from 'partic2/pComponentUi/window'
 import { getIconUrl } from 'partic2/pxseedMedia1/index1'
@@ -47,24 +47,29 @@ export class FileCodeMirrorEditor extends CodeMirrorEditor<{ language?: 'javascr
 // ---------------------------------------------------------------------------
 // 代码查看/编辑器
 // ---------------------------------------------------------------------------
-export class CodeViewer extends React.Component<{
+export class CodeViewer extends JsxClassComponent<{
     fs: SimpleFileSystem
     filePath: string
     text: string
     byteLength: number
-}, { dirty: boolean; saving: boolean; ready: boolean }> {
+}> {
+    fs!: SimpleFileSystem
+    filePath!: string
+    text!: string
+    byteLength!: number
+
+    dirty = false
+    saving = false
+    ready = false
     editor = new ReactRefEx<FileCodeMirrorEditor>()
     private loading = true
-    constructor(props: any, ctx: any) {
-        super(props, ctx)
-        this.setState({ dirty: false, saving: false, ready: false })
-    }
+
     async componentDidMount() {
         let editor = await this.editor.waitValid()
         // 等待 CodeMirror EditorView 创建完成
         for (let i = 0; i < 500 && editor.codemirrorEditorView == null; i++) await sleep(10)
         editor.onDocumentChange = () => {
-            if (!this.loading && !this.state.dirty) this.setState({ dirty: true })
+            if (!this.loading && !this.dirty) this.setState({ dirty: true })
         }
         await editor.setCurrentDocumentText(this.props.text)
         this.loading = false
@@ -78,38 +83,37 @@ export class CodeViewer extends React.Component<{
         try { this.editor.current?.codemirrorEditorView?.destroy() } catch { }
     }
     async doSave() {
-        if (this.state.saving || !this.state.dirty) return
+        if (this.saving || !this.dirty) return
         this.setState({ saving: true })
         try {
             let editor = await this.editor.waitValid()
-            await this.props.fs.writeAll(this.props.filePath, utf8conv(editor.getCurrentDocumentText()))
+            await this.fs.writeAll(this.filePath, utf8conv(editor.getCurrentDocumentText()))
             this.setState({ dirty: false })
         } catch (err: any) {
             await alert('Save failed: ' + (err?.message ?? String(err)))
         }
         this.setState({ saving: false })
     }
-    render() {
-        let p = this.props
-        let ext = getExt(p.filePath)
+    jsx() {
+        let ext = getExt(this.filePath)
         let jsMode = JAVASCRIPT_EXT.includes(ext)
         return (
             <div className={css.flexColumn} style={{ height: '100%', background: theme.pageBg }}>
                 <ViewerHeader
                     icon='code.svg'
-                    title={getFileName(p.filePath)}
-                    subtitle={p.filePath}
+                    title={getFileName(this.filePath)}
+                    subtitle={this.filePath}
                 >
                     <span style={{ fontSize: '11px', color: theme.textFaint, flexShrink: 0 }}>
                         {jsMode ? 'JavaScript / TypeScript' : 'Plain text'}
                     </span>
-                    {this.state.dirty && (
+                    {this.dirty && (
                         <span style={{ fontSize: '11px', color: theme.warning, flexShrink: 0 }}>● Unsaved</span>
                     )}
                     <button
                         onClick={() => this.doSave()}
-                        disabled={!this.state.dirty || this.state.saving}
-                        style={{ ...viewerButtonStyle, opacity: (!this.state.dirty || this.state.saving) ? 0.45 : 1 }}
+                        disabled={!this.dirty || this.saving}
+                        style={{ ...viewerButtonStyle, opacity: (!this.dirty || this.saving) ? 0.45 : 1 }}
                     >
                         <img src={getIconUrl('save.svg')} style={{ width: '14px', height: '14px' }} />Save
                     </button>
@@ -126,7 +130,7 @@ export class CodeViewer extends React.Component<{
                     padding: '4px 12px', fontSize: '11px', color: theme.textMuted, flexShrink: 0,
                     background: theme.cardBg, borderTop: '1px solid ' + theme.border,
                 }}>
-                    {formatSize(p.byteLength)} · {p.text.split('\n').length} lines
+                    {formatSize(this.byteLength)} · {this.text.split('\n').length} lines
                 </div>
             </div>
         )

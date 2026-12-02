@@ -279,7 +279,7 @@ class WindowListIcon extends React.Component<{}, {
         this.updateWindowList()
     }
     componentWillUnmount() {
-        NewWindowHandleLists.onChange.clearListener(__name__ + '.WindowListIcon')
+        NewWindowHandleLists.onChange.deleteListener(__name__ + '.WindowListIcon')
     }
     render() {
         return <div style={{ position: 'absolute', pointerEvents: 'none' }}
@@ -825,7 +825,9 @@ class PackagePanel extends React.Component<{}, PackagePanelState> {
     async openFileManager() {
         try {
             let fs = await getRemoteFileSystem()
-            let { openFileExplorerWindow } = await import('partic2/packageManager2/fileviewer')
+            let { openFileExplorerWindow, fileIdProp } = await import('partic2/packageManager2/fileviewer')
+            let anyFs = fs as any
+            if (anyFs[fileIdProp] == undefined) anyFs[fileIdProp] = 'pxprpc:' + location.origin
             await openFileExplorerWindow({ fs, title: i18n.fileManager ,initPath:await easyCallRemoteJsonFunction(ServerHostWorker1Rpc,'partic2/CodeRunner/JsEnviron','getSimpleFileSysteNormalizedWWWRoot',[])})
         } catch (err: any) {
             throwIfAbortError(err)

@@ -1,6 +1,6 @@
 import * as React from 'preact'
 import { SimpleFileSystem } from 'partic2/CodeRunner/JsEnviron'
-import { css } from 'partic2/pComponentUi/domui'
+import { css, JsxClassComponent } from 'partic2/pComponentUi/domui'
 import { getIconUrl } from 'partic2/pxseedMedia1/index1'
 
 // ---------------------------------------------------------------------------
@@ -152,14 +152,16 @@ export const viewerButtonStyle: React.CSSProperties = {
     flexShrink: 0,
 } as any
 
-export class ViewerHeader extends React.Component<{
+export class ViewerHeader extends JsxClassComponent<{
     icon: string
     title: string
     subtitle?: string
     children?: React.ComponentChildren
-}, {}> {
-    render() {
-        let p = this.props
+}> {
+    icon!: string
+    title!: string
+    subtitle?: string
+    jsx() {
         return (
             <div className={css.flexRow} style={{
                 alignItems: 'center', gap: '10px', padding: '8px 12px',
@@ -171,22 +173,22 @@ export class ViewerHeader extends React.Component<{
                     background: theme.primarySoft, display: 'flex',
                     alignItems: 'center', justifyContent: 'center', flexShrink: 0,
                 }}>
-                    <img src={getIconUrl(p.icon as any)} style={{ width: '16px', height: '16px' }} />
+                    <img src={getIconUrl(this.icon as any)} style={{ width: '16px', height: '16px' }} />
                 </div>
                 <div style={{ minWidth: 0 }}>
                     <div style={{
                         fontSize: '13px', fontWeight: 600, color: theme.text,
                         overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-                    }}>{p.title}</div>
-                    {p.subtitle != undefined && (
+                    }}>{this.title}</div>
+                    {this.subtitle != undefined && (
                         <div style={{
                             fontSize: '11px', color: theme.textFaint,
                             overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-                        }}>{p.subtitle}</div>
+                        }}>{this.subtitle}</div>
                     )}
                 </div>
                 <div style={{ flexGrow: 1 }} />
-                {p.children}
+                {this.props.children}
             </div>
         )
     }

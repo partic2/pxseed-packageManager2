@@ -1,39 +1,68 @@
 import * as React from 'preact'
 import { SimpleFileSystem } from 'partic2/CodeRunner/JsEnviron'
 import { ReactRefEx, css, JsxClassComponent } from 'partic2/pComponentUi/domui'
-import { requirejs, throwIfAbortError } from 'partic2/jsutils1/base'
+import { requirejs, throwIfAbortError, future } from 'partic2/jsutils1/base'
 import { path, selectFile, RequestDownload, GetPersistentConfig, SavePersistentConfig } from 'partic2/jsutils1/webutils'
 import { alert, confirm, prompt } from 'partic2/pComponentUi/window'
 import { TextEditor } from 'partic2/pComponentUi/texteditor'
 import { SimpleReactForm1, ValueCheckBox } from 'partic2/pComponentUi/input'
 import { getIconUrl } from 'partic2/pxseedMedia1/index1'
-import { openNewWindow } from 'partic2/pComponentUi/workspace'
+import { openNewWindow, NewWindowHandle } from 'partic2/pComponentUi/workspace'
 import { utf8conv } from 'partic2/CodeRunner/jsutils2'
 import {
     theme, getFileKindIcon, formatSize, formatDate, FileHandler, fileHandlerRegistry,
 } from 'partic2/packageManager2/fileviewerlib'
 import { registerBuiltinFileHandlers } from 'partic2/packageManager2/viewers/index'
 export var __name__ = requirejs.getLocalRequireModule(require)
-// ---------------------------------------------------------------------------
-// 文件夹收藏（通过持久化配置保存）
-// ---------------------------------------------------------------------------
+export const fileIdProp = '__partic2/packageManager2/fileviewer.fileId'
 
+// ---------------------------------------------------------------------------
+// 文件夹收藏（所有 FileSystem 汇总在同一个持久化配置中，便于统一查询）
+// ---------------------------------------------------------------------------
 const BOOKMARKS_CONFIG_NAME = 'partic2/packageManager2/fileExplorer/bookmarks'
 
-async function loadBookmarks(): Promise<string[]> {
-    try {
-        let cfg = await GetPersistentConfig(BOOKMARKS_CONFIG_NAME)
-        if (Array.isArray(cfg?.list)) {
-            return cfg.list.filter((t1: any) => typeof t1 === 'string')
-        }
-    } catch { }
-    return []
+export interface BookmarksConfig {
+    fsBookmarks?: { [fsId: string]: string[] }
 }
 
-async function persistBookmarks(bookmarks: string[]) {
+/** 从 FileSystem 上读取统一约定的 fileIdProp 作为标识，缺失时退回 'default' */
+export function getFileSystemId(fs: (SimpleFileSystem & { [fileIdProp]?: string }) | undefined): string {
+    let id = fs?.[fileIdProp]
+    return typeof id === 'string' && id !== '' ? id : 'default'
+}
+
+/** 查询所有 FileSystem 的收藏，返回 { fsId: string[] } */
+export async function listAllFileSystemBookmarks(): Promise<{ [fsId: string]: string[] }> {
     try {
-        await SavePersistentConfig(BOOKMARKS_CONFIG_NAME, { list: bookmarks })
+        let cfg = await GetPersistentConfig(BOOKMARKS_CONFIG_NAME) as BookmarksConfig | undefined
+        let all = cfg?.fsBookmarks
+        if (all != null && typeof all === 'object') return all
     } catch { }
+    return {}
+}
+
+async function loadBookmarks(fsId: string): Promise<string[]> {
+    let all = await listAllFileSystemBookmarks()
+    let list = all[fsId]
+    return Array.isArray(list) ? list.filter(t1 => typeof t1 === 'string') : []
+}
+
+// 串行化写入，避免多个窗口同时保存时互相覆盖
+let bookmarksSaveQueue: Promise<void> = Promise.resolve()
+
+async function persistBookmarks(fsId: string, bookmarks: string[]) {
+    let update = async () => {
+        try {
+            let cfg = await GetPersistentConfig(BOOKMARKS_CONFIG_NAME) as BookmarksConfig | undefined
+            let all = (cfg?.fsBookmarks != null && typeof cfg.fsBookmarks === 'object') ? cfg.fsBookmarks : {}
+            all[fsId] = bookmarks
+            if (cfg == null) cfg = {}
+            cfg.fsBookmarks = all
+            await SavePersistentConfig(BOOKMARKS_CONFIG_NAME, cfg)
+        } catch { }
+    }
+    bookmarksSaveQueue = bookmarksSaveQueue.then(update, update)
+    await bookmarksSaveQueue
 }
 
 // 文件打开处理器与共享主题/工具位于 fileviewerlib.tsx，
@@ -80,6 +109,10 @@ let i18n = {
     addBookmark: 'Add to bookmarks',
     removeBookmark: 'Remove from bookmarks',
     noBookmarks: 'No bookmarked folders yet.',
+    select: 'Select',
+    pickFileHint: 'Select a file',
+    pickFolderHint: 'Current folder will be selected',
+    pickAnyHint: 'Select a file or folder',
     invalidPath: 'Cannot open path',
 }
 
@@ -88,15 +121,26 @@ let i18n = {
 // ---------------------------------------------------------------------------
 registerBuiltinFileHandlers()
 
-
 // ---------------------------------------------------------------------------
 // FileExplorer (the explorer)
 // ---------------------------------------------------------------------------
-export class FileExplorer extends JsxClassComponent<{ fs: SimpleFileSystem; initPath?: string; title?: string }> {
+export type FilePickMode = 'file' | 'folder' | 'any'
+
+export class FileExplorer extends JsxClassComponent<{
+    fs: SimpleFileSystem&{[fileIdProp]?:string}
+    initPath?: string
+    title?: string
+    pickMode?: FilePickMode
+    pickLabel?: string
+    onPick?: (pickedPath: string) => void
+}> {
     // props (synced to fields by JsxClassComponent)
     fs!: SimpleFileSystem
     initPath?: string
     title?: string
+    pickMode?: FilePickMode
+    pickLabel?: string
+    onPick?: (pickedPath: string) => void
 
     // state (synced to fields via setState)
     currPath: string = ''
@@ -117,6 +161,8 @@ export class FileExplorer extends JsxClassComponent<{ fs: SimpleFileSystem; init
     multiSelectMode: boolean = false
     bookmarks: string[] = []
     bookmarksMenuOpen: boolean = false
+    /** 当前 FileSystem 的收藏标识，componentDidMount 时解析 */
+    bookmarkFsId: string = 'default'
     reactFilterInput= new ReactRefEx<HTMLInputElement>()
     reactPathInput= new ReactRefEx<HTMLInputElement>()
     reactRoot= new ReactRefEx<HTMLDivElement>()
@@ -130,7 +176,7 @@ export class FileExplorer extends JsxClassComponent<{ fs: SimpleFileSystem; init
 
     // ---- Bookmarks --------------------------------------------------------
     private async loadBookmarksFromConfig() {
-        let bookmarks = await loadBookmarks()
+        let bookmarks = await loadBookmarks(this.bookmarkFsId)
         this.setState({ bookmarks })
     }
     isBookmarked(p: string) {
@@ -147,17 +193,46 @@ export class FileExplorer extends JsxClassComponent<{ fs: SimpleFileSystem; init
             bookmarks.push(p)
             bookmarks.sort((a, b) => a.localeCompare(b))
         }
-        persistBookmarks(bookmarks)
+        persistBookmarks(this.bookmarkFsId, bookmarks)
         this.setState({ bookmarks })
     }
     removeBookmark(p: string) {
         let bookmarks = this.bookmarks.filter(t1 => t1 !== p)
-        persistBookmarks(bookmarks)
+        persistBookmarks(this.bookmarkFsId, bookmarks)
         this.setState({ bookmarks })
     }
     async gotoBookmark(p: string) {
         this.setState({ bookmarksMenuOpen: false })
         await this.openPath(p)
+    }
+
+    // ---- Picker -----------------------------------------------------------
+    getPickedPath(): string | null {
+        if (this.pickMode == null) return null
+        if (this.pickMode === 'folder') return this.currPath
+        if (this.selected.size !== 1) return null
+        let sel = Array.from(this.selected)[0]
+        let child = this.children.find(c => path.join(this.currPath, c.name) === sel)
+        if (child == null) return null
+        if (this.pickMode === 'any') return sel
+        return child.type === 'file' ? sel : null
+    }
+    confirmPick(p?: string | null) {
+        let target = p !== undefined ? p : this.getPickedPath()
+        if (target == null) return
+        this.onPick?.(target)
+    }
+    async onRowOpen(fullPath: string, type: 'dir' | 'file') {
+        if (this.pickMode != null) {
+            if (type === 'dir') {
+                await this.openPath(fullPath)
+                return
+            }
+            this.setState({ selected: new Set([fullPath]) })
+            if (this.pickMode !== 'folder') this.confirmPick(fullPath)
+            return
+        }
+        await this.openPath(fullPath)
     }
 
     startResize(col: 'size' | 'modified', ev: any) {
@@ -203,6 +278,7 @@ export class FileExplorer extends JsxClassComponent<{ fs: SimpleFileSystem; init
             }
         }
         window.addEventListener('resize', this.onWindowResize)
+        this.bookmarkFsId = getFileSystemId(this.props.fs)
         this.loadBookmarksFromConfig()
         try {
             await this.openPath(this.initPath ?? '')
@@ -887,6 +963,7 @@ export class FileExplorer extends JsxClassComponent<{ fs: SimpleFileSystem; init
         let list = this.sortedChildren()
         let showParent = this.currPath !== ''
         let mobile = this.isMobile
+        let picked = this.getPickedPath()
         return (
             <div ref={this.reactRoot} className={css.flexColumn} style={{ height: '100%', background: theme.pageBg, color: theme.text, fontFamily: 'system-ui, -apple-system, Segoe UI, Arial, sans-serif' }}>
                 {/* Title bar */}
@@ -984,6 +1061,41 @@ export class FileExplorer extends JsxClassComponent<{ fs: SimpleFileSystem; init
                         list.map(c => this.renderFileItem(c))
                     )}
                 </div>
+
+                {/* Picker bar */}
+                {this.pickMode != null && (
+                    <div className={css.flexRow} style={{
+                        alignItems: 'center', gap: '8px', padding: '6px 12px', flexShrink: 0,
+                        background: theme.primarySoft, borderTop: '1px solid ' + theme.border,
+                    }}>
+                        <img
+                            src={getIconUrl(this.pickMode === 'folder' ? 'folder.svg' : this.pickMode === 'file' ? 'file.svg' : 'layers.svg')}
+                            style={{ width: '15px', height: '15px', flexShrink: 0 }}
+                        />
+                        <div style={{
+                            flexGrow: 1, minWidth: 0, fontSize: '12px', color: theme.text,
+                            overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+                        }}>
+                            {picked != null
+                                ? (picked === '' ? '/' : picked)
+                                : (this.pickMode === 'file' ? i18n.pickFileHint
+                                    : this.pickMode === 'folder' ? i18n.pickFolderHint : i18n.pickAnyHint)}
+                        </div>
+                        <button
+                            onClick={() => this.confirmPick()}
+                            disabled={picked == null}
+                            style={{
+                                ...toolBtnText,
+                                borderColor: theme.primary,
+                                background: picked == null ? '#fff' : theme.primary,
+                                color: picked == null ? theme.textMuted : '#fff',
+                                opacity: picked == null ? 0.6 : 1,
+                            }}
+                        >
+                            {this.pickLabel ?? i18n.select}
+                        </button>
+                    </div>
+                )}
 
                 {/* Status bar */}
                 <div style={{
@@ -1162,7 +1274,7 @@ class FileRow extends JsxClassComponent<FileRowProps> {
                             explorer[0].openPath(explorer[0].getParentPath(this.fullPath))
                         }
                         else if (!explorer[0].multiSelectMode){
-                            explorer[0].openPath(this.fullPath)
+                            explorer[0].onRowOpen(this.fullPath, this.type)
                         }
                     }
                 }}
@@ -1316,4 +1428,43 @@ class ContextMenu extends JsxClassComponent<{ x: number; y: number; items: Conte
 // ---------------------------------------------------------------------------
 export async function openFileExplorerWindow(p: { fs: SimpleFileSystem; title?: string; initPath?: string }) {
     await openNewWindow(<FileExplorer fs={p.fs} title={p.title} initPath={p.initPath} />, { title: p.title ?? i18n.fileExplorer })
+}
+
+/**
+ * 以“选择模式”打开文件浏览器：
+ * - mode='file'   选择一个文件
+ * - mode='folder' 选择当前所在文件夹
+ * - mode='any'    选择一个文件或文件夹
+ * 返回选中的绝对路径；用户关闭窗口则返回 null。
+ */
+export async function openFilePickerWindow(p: {
+    fs: SimpleFileSystem
+    mode?: FilePickMode
+    title?: string
+    initPath?: string
+    pickLabel?: string
+}): Promise<string | null> {
+    let result = new future<string | null>()
+    let picked = false
+    let handle: NewWindowHandle | null = null
+    handle = await openNewWindow(
+        <FileExplorer
+            fs={p.fs}
+            title={p.title}
+            initPath={p.initPath}
+            pickMode={p.mode ?? 'file'}
+            pickLabel={p.pickLabel}
+            onPick={(target: string) => {
+                if (picked) return
+                picked = true
+                result.setResult(target)
+                handle?.close()
+            }}
+        />,
+        { title: p.title ?? i18n.fileExplorer }
+    )
+    handle.waitClose().then(() => {
+        if (!picked) result.setResult(null)
+    })
+    return await result.get()
 }

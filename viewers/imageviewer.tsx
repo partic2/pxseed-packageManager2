@@ -1,5 +1,5 @@
 import * as React from 'preact'
-import { css } from 'partic2/pComponentUi/domui'
+import { css, JsxClassComponent } from 'partic2/pComponentUi/domui'
 import { openNewWindow } from 'partic2/pComponentUi/workspace'
 import { getIconUrl } from 'partic2/pxseedMedia1/index1'
 import { FileHandler, FileHandlerContext, ViewerHeader, theme, getFileName, formatSize, viewerButtonStyle } from '../fileviewerlib'
@@ -10,27 +10,28 @@ const MAX_SCALE = 10
 // ---------------------------------------------------------------------------
 // 图片查看器：缩放 / 旋转 / 拖拽平移
 // ---------------------------------------------------------------------------
-export class ImageViewer extends React.Component<{
+export class ImageViewer extends JsxClassComponent<{
     url: string
     name: string
     filePath: string
     byteLength: number
-}, {
-    scale: number
-    rotate: number
-    tx: number
-    ty: number
-    dragging: boolean
-    naturalW: number
-    naturalH: number
 }> {
+    url!: string
+    name!: string
+    filePath!: string
+    byteLength!: number
+
+    scale = 1
+    rotate = 0
+    tx = 0
+    ty = 0
+    dragging = false
+    naturalW = 0
+    naturalH = 0
+
     private dragStart: { x: number; y: number; tx: number; ty: number; pointerId: number } | null = null
-    constructor(props: any, ctx: any) {
-        super(props, ctx)
-        this.setState({ scale: 1, rotate: 0, tx: 0, ty: 0, dragging: false, naturalW: 0, naturalH: 0 })
-    }
     zoom(factor: number) {
-        let scale = Math.min(MAX_SCALE, Math.max(MIN_SCALE, this.state.scale * factor))
+        let scale = Math.min(MAX_SCALE, Math.max(MIN_SCALE, this.scale * factor))
         this.setState({ scale })
     }
     reset() {
@@ -39,7 +40,7 @@ export class ImageViewer extends React.Component<{
     onPointerDown = (e: any) => {
         let el = e.currentTarget as HTMLElement
         try { el.setPointerCapture(e.pointerId) } catch { }
-        this.dragStart = { x: e.clientX, y: e.clientY, tx: this.state.tx, ty: this.state.ty, pointerId: e.pointerId }
+        this.dragStart = { x: e.clientX, y: e.clientY, tx: this.tx, ty: this.ty, pointerId: e.pointerId }
         this.setState({ dragging: true })
     }
     onPointerMove = (e: any) => {
@@ -53,13 +54,11 @@ export class ImageViewer extends React.Component<{
         this.dragStart = null
         this.setState({ dragging: false })
     }
-    render() {
-        let p = this.props
-        let s = this.state
-        let percent = Math.round(s.scale * 100)
+    jsx() {
+        let percent = Math.round(this.scale * 100)
         return (
             <div className={css.flexColumn} style={{ height: '100%', background: theme.pageBg }}>
-                <ViewerHeader icon='image.svg' title={p.name} subtitle={p.filePath}>
+                <ViewerHeader icon='image.svg' title={this.name} subtitle={this.filePath}>
                     <button onClick={() => this.zoom(1 / 1.25)} style={viewerButtonStyle} title='Zoom out'>
                         <img src={getIconUrl('zoom-out.svg')} style={{ width: '14px', height: '14px' }} />
                     </button>
@@ -69,10 +68,10 @@ export class ImageViewer extends React.Component<{
                     <button onClick={() => this.zoom(1.25)} style={viewerButtonStyle} title='Zoom in'>
                         <img src={getIconUrl('zoom-in.svg')} style={{ width: '14px', height: '14px' }} />
                     </button>
-                    <button onClick={() => this.setState({ rotate: s.rotate - 90 })} style={viewerButtonStyle} title='Rotate left'>
+                    <button onClick={() => this.setState({ rotate: this.rotate - 90 })} style={viewerButtonStyle} title='Rotate left'>
                         <img src={getIconUrl('rotate-ccw.svg')} style={{ width: '14px', height: '14px' }} />
                     </button>
-                    <button onClick={() => this.setState({ rotate: s.rotate + 90 })} style={viewerButtonStyle} title='Rotate right'>
+                    <button onClick={() => this.setState({ rotate: this.rotate + 90 })} style={viewerButtonStyle} title='Rotate right'>
                         <img src={getIconUrl('rotate-cw.svg')} style={{ width: '14px', height: '14px' }} />
                     </button>
                 </ViewerHeader>
@@ -81,7 +80,7 @@ export class ImageViewer extends React.Component<{
                         flexGrow: 1, minHeight: 0, position: 'relative', overflow: 'hidden',
                         display: 'flex', alignItems: 'center', justifyContent: 'center',
                         touchAction: 'none', userSelect: 'none',
-                        cursor: s.dragging ? 'grabbing' : 'grab',
+                        cursor: this.dragging ? 'grabbing' : 'grab',
                         backgroundColor: '#0f172a',
                         backgroundImage: 'linear-gradient(45deg, #1e293b 25%, transparent 25%),'
                             + 'linear-gradient(-45deg, #1e293b 25%, transparent 25%),'
@@ -101,7 +100,7 @@ export class ImageViewer extends React.Component<{
                     onDblClick={() => this.reset()}
                 >
                     <img
-                        src={p.url}
+                        src={this.url}
                         draggable={false}
                         onLoad={(e: any) => {
                             this.setState({
@@ -111,8 +110,8 @@ export class ImageViewer extends React.Component<{
                         }}
                         style={{
                             maxWidth: '100%', maxHeight: '100%',
-                            transform: `translate(${s.tx}px, ${s.ty}px) scale(${s.scale}) rotate(${s.rotate}deg)`,
-                            transition: s.dragging ? 'none' : 'transform 0.12s ease-out',
+                            transform: `translate(${this.tx}px, ${this.ty}px) scale(${this.scale}) rotate(${this.rotate}deg)`,
+                            transition: this.dragging ? 'none' : 'transform 0.12s ease-out',
                             pointerEvents: 'none',
                         }}
                     />
@@ -121,8 +120,8 @@ export class ImageViewer extends React.Component<{
                     padding: '4px 12px', fontSize: '11px', color: theme.textMuted, flexShrink: 0,
                     background: theme.cardBg, borderTop: '1px solid ' + theme.border,
                 }}>
-                    {s.naturalW > 0 ? `${s.naturalW} × ${s.naturalH}` : '...'} · {percent}%
-                    {s.rotate !== 0 ? ` · ${s.rotate}°` : ''} · {formatSize(p.byteLength)}
+                    {this.naturalW > 0 ? `${this.naturalW} × ${this.naturalH}` : '...'} · {percent}%
+                    {this.rotate !== 0 ? ` · ${this.rotate}°` : ''} · {formatSize(this.byteLength)}
                 </div>
             </div>
         )

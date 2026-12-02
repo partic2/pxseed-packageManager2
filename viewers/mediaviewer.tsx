@@ -1,5 +1,5 @@
 import * as React from 'preact'
-import { css } from 'partic2/pComponentUi/domui'
+import { css, JsxClassComponent } from 'partic2/pComponentUi/domui'
 import { openNewWindow } from 'partic2/pComponentUi/workspace'
 import { getIconUrl } from 'partic2/pxseedMedia1/index1'
 import { FileHandler, FileHandlerContext, theme, getFileName, getExt, formatSize } from '../fileviewerlib'
@@ -9,18 +9,20 @@ const VIDEO_EXT = ['.mp4', '.webm', '.avi', '.mov', '.mkv', '.ogv', '.m4v']
 // ---------------------------------------------------------------------------
 // 音视频查看器
 // ---------------------------------------------------------------------------
-export class MediaViewer extends React.Component<{
+export class MediaViewer extends JsxClassComponent<{
     url: string
     name: string
     isVideo: boolean
     byteLength: number
-}, { error: string | null }> {
-    constructor(props: any, ctx: any) {
-        super(props, ctx)
-        this.setState({ error: null })
-    }
-    render() {
-        let p = this.props
+}> {
+    url!: string
+    name!: string
+    isVideo!: boolean
+    byteLength!: number
+
+    error: string | null = null
+
+    jsx() {
         return (
             <div className={css.flexColumn} style={{ height: '100%', background: '#0b1220' }}>
                 <div className={css.flexRow} style={{
@@ -32,7 +34,7 @@ export class MediaViewer extends React.Component<{
                         background: '#1d4ed8', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0,
                     }}>
                         <img
-                            src={getIconUrl(p.isVideo ? 'film.svg' : 'music.svg')}
+                            src={getIconUrl(this.isVideo ? 'film.svg' : 'music.svg')}
                             style={{ width: '16px', height: '16px', filter: 'brightness(0) invert(1)' }}
                         />
                     </div>
@@ -40,9 +42,9 @@ export class MediaViewer extends React.Component<{
                         <div style={{
                             fontSize: '13px', fontWeight: 600, color: '#e2e8f0',
                             overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-                        }}>{p.name}</div>
+                        }}>{this.name}</div>
                         <div style={{ fontSize: '11px', color: '#94a3b8' }}>
-                            {p.isVideo ? 'Video' : 'Audio'} · {formatSize(p.byteLength)}
+                            {this.isVideo ? 'Video' : 'Audio'} · {formatSize(this.byteLength)}
                         </div>
                     </div>
                 </div>
@@ -50,9 +52,9 @@ export class MediaViewer extends React.Component<{
                     flexGrow: 1, minHeight: 0, display: 'flex', position: 'relative',
                     alignItems: 'center', justifyContent: 'center', overflow: 'hidden',
                 }}>
-                    {p.isVideo ? (
+                    {this.isVideo ? (
                         <video
-                            src={p.url}
+                            src={this.url}
                             controls
                             autoPlay
                             playsInline
@@ -68,9 +70,9 @@ export class MediaViewer extends React.Component<{
                             <div style={{
                                 color: '#e2e8f0', fontSize: '14px', textAlign: 'center',
                                 maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-                            }}>{p.name}</div>
+                            }}>{this.name}</div>
                             <audio
-                                src={p.url}
+                                src={this.url}
                                 controls
                                 autoPlay
                                 onError={() => this.setState({ error: 'Unsupported audio format.' })}
@@ -78,11 +80,11 @@ export class MediaViewer extends React.Component<{
                             />
                         </div>
                     )}
-                    {this.state.error != null && (
+                    {this.error != null && (
                         <div style={{
                             position: 'absolute', left: 0, right: 0, bottom: '16px',
                             textAlign: 'center', color: '#fca5a5', fontSize: '12px',
-                        }}>{this.state.error}</div>
+                        }}>{this.error}</div>
                     )}
                 </div>
             </div>
