@@ -2,16 +2,42 @@ import * as React from 'preact'
 import { SimpleFileSystem } from 'partic2/CodeRunner/JsEnviron'
 import { ReactRefEx, css, JsxClassComponent } from 'partic2/pComponentUi/domui'
 import { requirejs, throwIfAbortError } from 'partic2/jsutils1/base'
-import { path, selectFile, RequestDownload } from 'partic2/jsutils1/webutils'
+import { path, selectFile, RequestDownload, GetPersistentConfig, SavePersistentConfig } from 'partic2/jsutils1/webutils'
 import { alert, confirm, prompt } from 'partic2/pComponentUi/window'
 import { TextEditor } from 'partic2/pComponentUi/texteditor'
 import { SimpleReactForm1, ValueCheckBox } from 'partic2/pComponentUi/input'
 import { getIconUrl } from 'partic2/pxseedMedia1/index1'
 import { openNewWindow } from 'partic2/pComponentUi/workspace'
 import { utf8conv } from 'partic2/CodeRunner/jsutils2'
-
+import {
+    theme, getFileKindIcon, formatSize, formatDate, FileHandler, fileHandlerRegistry,
+} from 'partic2/packageManager2/fileviewerlib'
+import { registerBuiltinFileHandlers } from 'partic2/packageManager2/viewers/index'
 export var __name__ = requirejs.getLocalRequireModule(require)
+// ---------------------------------------------------------------------------
+// 文件夹收藏（通过持久化配置保存）
+// ---------------------------------------------------------------------------
 
+const BOOKMARKS_CONFIG_NAME = 'partic2/packageManager2/fileExplorer/bookmarks'
+
+async function loadBookmarks(): Promise<string[]> {
+    try {
+        let cfg = await GetPersistentConfig(BOOKMARKS_CONFIG_NAME)
+        if (Array.isArray(cfg?.list)) {
+            return cfg.list.filter((t1: any) => typeof t1 === 'string')
+        }
+    } catch { }
+    return []
+}
+
+async function persistBookmarks(bookmarks: string[]) {
+    try {
+        await SavePersistentConfig(BOOKMARKS_CONFIG_NAME, { list: bookmarks })
+    } catch { }
+}
+
+// 文件打开处理器与共享主题/工具位于 fileviewerlib.tsx，
+// 各类型查看器位于 viewers/ 目录下。
 // ---------------------------------------------------------------------------
 // i18n
 // ---------------------------------------------------------------------------
@@ -50,223 +76,18 @@ let i18n = {
     go: 'Go',
     cancel: 'Cancel',
     multiSelect: 'Multi-select',
+    bookmarks: 'Bookmarks',
+    addBookmark: 'Add to bookmarks',
+    removeBookmark: 'Remove from bookmarks',
+    noBookmarks: 'No bookmarked folders yet.',
     invalidPath: 'Cannot open path',
 }
 
 // ---------------------------------------------------------------------------
-// File handler registry (dynamic open-method registration)
+// 内置查看器注册
 // ---------------------------------------------------------------------------
-export interface FileHandlerContext {
-    fs: SimpleFileSystem
-}
+registerBuiltinFileHandlers()
 
-export abstract class FileHandler {
-    /** Human readable handler title, e.g. "Text Editor" */
-    title: string = ''
-    /** File extensions this handler accepts, e.g. ['.txt', '.md']. Use ['*'] for catch-all. */
-    extension: string[] = []
-    /** Optional priority; higher wins when multiple handlers match. Default 0. */
-    priority: number = 0
-    /** Return true to force-match regardless of extension. */
-    match?: (filePath: string) => boolean
-    /** Open the file at the given path. */
-    abstract open(ctx: FileHandlerContext, filePath: string): Promise<void>
-}
-
-class FileHandlerRegistry {
-    handlers: FileHandler[] = []
-    register(handler: FileHandler) {
-        this.handlers.push(handler)
-    }
-    unregister(handler: FileHandler) {
-        let i = this.handlers.indexOf(handler)
-        if (i >= 0) this.handlers.splice(i, 1)
-    }
-    /** Find the best matching handler for a file path. */
-    findHandler(filePath: string): FileHandler | null {
-        let best: { h: FileHandler; score: number } | null = null
-        let lower = filePath.toLowerCase()
-        for (let h of this.handlers) {
-            let score = -1
-            if (h.match && h.match(filePath)) {
-                score = 1000 + h.priority
-            } else {
-                for (let ext of h.extension) {
-                    let e = ext.toLowerCase()
-                    if (e === '*') {
-                        score = Math.max(score, 1 + h.priority)
-                    } else if (lower.endsWith(e)) {
-                        // Prefer longer (more specific) extensions
-                        score = Math.max(score, 100 + e.length + h.priority)
-                    }
-                }
-            }
-            if (score >= 0 && (best == null || score > best.score)) {
-                best = { h, score }
-            }
-        }
-        return best?.h ?? null
-    }
-    /** Return all handlers that match, sorted by score desc. */
-    findAllHandlers(filePath: string): FileHandler[] {
-        let lower = filePath.toLowerCase()
-        let scored: { h: FileHandler; score: number }[] = []
-        for (let h of this.handlers) {
-            let score = -1
-            if (h.match && h.match(filePath)) {
-                score = 1000 + h.priority
-            } else {
-                for (let ext of h.extension) {
-                    let e = ext.toLowerCase()
-                    if (e === '*') score = Math.max(score, 1 + h.priority)
-                    else if (lower.endsWith(e)) score = Math.max(score, 100 + e.length + h.priority)
-                }
-            }
-            if (score >= 0) scored.push({ h, score })
-        }
-        scored.sort((a, b) => b.score - a.score)
-        return scored.map(s => s.h)
-    }
-}
-
-export let fileHandlerRegistry = new FileHandlerRegistry()
-
-// ---------------------------------------------------------------------------
-// Theme (shared with webui.tsx look & feel)
-// ---------------------------------------------------------------------------
-const theme = {
-    pageBg: '#f1f5f9',
-    cardBg: '#ffffff',
-    border: '#e2e8f0',
-    borderStrong: '#cbd5e1',
-    text: '#0f172a',
-    textMuted: '#64748b',
-    textFaint: '#94a3b8',
-    primary: '#2563eb',
-    primarySoft: '#dbeafe',
-    danger: '#dc2626',
-    dangerSoft: '#fee2e2',
-    success: '#16a34a',
-    warning: '#d97706',
-    hoverBg: '#f8fafc',
-    selectedBg: '#dbeafe',
-    radius: '10px',
-    radiusSm: '6px',
-}
-
-// ---------------------------------------------------------------------------
-// File type helpers
-// ---------------------------------------------------------------------------
-function getExt(name: string): string {
-    let i = name.lastIndexOf('.')
-    if (i < 0) return ''
-    return name.substring(i).toLowerCase()
-}
-
-function getFileKindIcon(name: string, type: 'dir' | 'file'): string {
-    if (type === 'dir') return getIconUrl('folder.svg')
-    let ext = getExt(name)
-    if (['.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.svg', '.ico'].includes(ext)) return getIconUrl('image.svg')
-    if (['.mp4', '.webm', '.avi', '.mov', '.mkv'].includes(ext)) return getIconUrl('film.svg')
-    if (['.mp3', '.wav', '.ogg', '.flac', '.m4a'].includes(ext)) return getIconUrl('music.svg')
-    if (['.txt', '.md', '.log', '.json', '.ts', '.tsx', '.js', '.jsx', '.css', '.html', '.xml', '.csv', '.py', '.java', '.c', '.cpp', '.go', '.rs', '.sh', '.bat'].includes(ext)) return getIconUrl('file-text.svg')
-    if (['.zip', '.rar', '.7z', '.tar', '.gz'].includes(ext)) return getIconUrl('archive.svg')
-    if (['.pdf'].includes(ext)) return getIconUrl('file-text.svg')
-    return getIconUrl('file.svg')
-}
-
-function formatSize(bytes: number): string {
-    if (bytes < 1024) return bytes + ' B'
-    if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB'
-    if (bytes < 1024 * 1024 * 1024) return (bytes / (1024 * 1024)).toFixed(1) + ' MB'
-    return (bytes / (1024 * 1024 * 1024)).toFixed(1) + ' GB'
-}
-
-function formatDate(d: Date): string {
-    let pad = (n: number) => n < 10 ? '0' + n : '' + n
-    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
-}
-
-// ---------------------------------------------------------------------------
-// Default handlers
-// ---------------------------------------------------------------------------
-class TextFileHandler extends FileHandler {
-    title = 'Text Editor'
-    extension = ['.txt', '.md', '.log', '.json', '.ts', '.tsx', '.js', '.jsx', '.css', '.html', '.xml', '.csv', '.py', '.java', '.c', '.cpp', '.h', '.go', '.rs', '.sh', '.bat', '.yml', '.yaml', '.toml', '.ini', '.conf']
-    async open(ctx: FileHandlerContext, filePath: string) {
-        let data = await ctx.fs.readAll(filePath)
-        let text = data != null ? new TextDecoder().decode(data) : ''
-        let rref = { editor: new ReactRefEx<TextEditor>() }
-        let doSave = async () => {
-            await ctx.fs.writeAll(filePath, utf8conv((await rref.editor.waitValid()).getPlainText()))
-        }
-        await openNewWindow(
-            <div className={css.flexColumn} style={{ height: '100%' }}>
-                <div className={css.flexRow} style={{ padding: '6px 10px', borderBottom: '1px solid ' + theme.border, background: theme.cardBg, gap: '10px' }}>
-                    <a href="javascript:;" onClick={() => doSave()} style={{ fontWeight: 600, color: theme.primary }}>Save</a>
-                    <span style={{ color: theme.textMuted, fontSize: '12px' }}>{filePath}</span>
-                </div>
-                <TextEditor ref={rref.editor} divClass={[css.simpleCard]} divStyle={{ flexGrow: 1, overflow: 'auto', minHeight: 0 }} />
-            </div>,
-            { title: 'Text: ' + filePath.substring(filePath.lastIndexOf('/') + 1) }
-        )
-        ;(await rref.editor.waitValid()).setPlainText(text)
-    }
-}
-
-class ImageFileHandler extends FileHandler {
-    title = 'Image Viewer'
-    extension = ['.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.svg', '.ico']
-    async open(ctx: FileHandlerContext, filePath: string) {
-        let data = await ctx.fs.readAll(filePath)
-        if (data == null) return
-        let url = URL.createObjectURL(new Blob([data]))
-        await openNewWindow(
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%', background: '#000', overflow: 'auto' }}>
-                <img src={url} style={{ maxWidth: '100%', maxHeight: '100%' }} />
-            </div>,
-            { title: 'Image: ' + filePath.substring(filePath.lastIndexOf('/') + 1) }
-        )
-    }
-}
-
-class MediaFileHandler extends FileHandler {
-    title = 'Media Player'
-    extension = ['.mp4', '.webm', '.avi', '.mov', '.mkv', '.mp3', '.wav', '.ogg', '.flac', '.m4a']
-    async open(ctx: FileHandlerContext, filePath: string) {
-        let data = await ctx.fs.readAll(filePath)
-        if (data == null) return
-        let url = URL.createObjectURL(new Blob([data]))
-        let ext = getExt(filePath)
-        let isVideo = ['.mp4', '.webm', '.avi', '.mov', '.mkv'].includes(ext)
-        await openNewWindow(
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%', background: '#000' }}>
-                {isVideo
-                    ? <video src={url} controls autoPlay style={{ maxWidth: '100%', maxHeight: '100%' }} />
-                    : <audio src={url} controls autoPlay />}
-            </div>,
-            { title: 'Media: ' + filePath.substring(filePath.lastIndexOf('/') + 1) }
-        )
-    }
-}
-
-class DownloadFileHandler extends FileHandler {
-    title = 'Download'
-    extension = ['*']
-    priority = -100
-    async open(ctx: FileHandlerContext, filePath: string) {
-        let data = await ctx.fs.readAll(filePath)
-        if (data == null) return
-        let name = filePath.substring(filePath.lastIndexOf('/') + 1)
-        RequestDownload(data, name)
-    }
-}
-
-// Register built-in default handlers
-fileHandlerRegistry.register(new TextFileHandler())
-fileHandlerRegistry.register(new ImageFileHandler())
-fileHandlerRegistry.register(new MediaFileHandler())
-fileHandlerRegistry.register(new DownloadFileHandler())
 
 // ---------------------------------------------------------------------------
 // FileExplorer (the explorer)
@@ -294,6 +115,8 @@ export class FileExplorer extends JsxClassComponent<{ fs: SimpleFileSystem; init
     isMobile: boolean = window.innerWidth < 800
     moreMenuOpen: boolean = false
     multiSelectMode: boolean = false
+    bookmarks: string[] = []
+    bookmarksMenuOpen: boolean = false
     reactFilterInput= new ReactRefEx<HTMLInputElement>()
     reactPathInput= new ReactRefEx<HTMLInputElement>()
     reactRoot= new ReactRefEx<HTMLDivElement>()
@@ -304,6 +127,38 @@ export class FileExplorer extends JsxClassComponent<{ fs: SimpleFileSystem; init
     filterFocused = false
     filterBlurTime = 0
     resizing: { col: 'size' | 'modified'; startX: number; startWidth: number } | null = null
+
+    // ---- Bookmarks --------------------------------------------------------
+    private async loadBookmarksFromConfig() {
+        let bookmarks = await loadBookmarks()
+        this.setState({ bookmarks })
+    }
+    isBookmarked(p: string) {
+        return this.bookmarks.includes(p)
+    }
+    bookmarkName(p: string) {
+        return p === '' ? i18n.root : p.substring(p.lastIndexOf('/') + 1)
+    }
+    toggleBookmark(p: string = this.currPath) {
+        let bookmarks = this.bookmarks.slice()
+        let i = bookmarks.indexOf(p)
+        if (i >= 0) bookmarks.splice(i, 1)
+        else {
+            bookmarks.push(p)
+            bookmarks.sort((a, b) => a.localeCompare(b))
+        }
+        persistBookmarks(bookmarks)
+        this.setState({ bookmarks })
+    }
+    removeBookmark(p: string) {
+        let bookmarks = this.bookmarks.filter(t1 => t1 !== p)
+        persistBookmarks(bookmarks)
+        this.setState({ bookmarks })
+    }
+    async gotoBookmark(p: string) {
+        this.setState({ bookmarksMenuOpen: false })
+        await this.openPath(p)
+    }
 
     startResize(col: 'size' | 'modified', ev: any) {
         ev.preventDefault()
@@ -348,6 +203,7 @@ export class FileExplorer extends JsxClassComponent<{ fs: SimpleFileSystem; init
             }
         }
         window.addEventListener('resize', this.onWindowResize)
+        this.loadBookmarksFromConfig()
         try {
             await this.openPath(this.initPath ?? '')
         } catch (err: any) {
@@ -826,6 +682,76 @@ export class FileExplorer extends JsxClassComponent<{ fs: SimpleFileSystem; init
         )
     }
 
+    renderBookmarksMenu() {
+        let p = this.currPath
+        let currentBookmarked = this.isBookmarked(p)
+        return (
+            <div>
+                <div style={{ position: 'fixed', inset: 0, zIndex: 999 }}
+                    onPointerDown={() => this.setState({ bookmarksMenuOpen: false })} />
+                <div style={{
+                    position: 'absolute', right: '8px', top: '100%', zIndex: 1000,
+                    background: theme.cardBg, border: '1px solid ' + theme.border,
+                    borderRadius: theme.radius, boxShadow: '0 6px 20px rgba(15,23,42,0.18)',
+                    padding: '4px', minWidth: '230px', maxWidth: '80vw', maxHeight: '55vh',
+                    overflow: 'auto', display: 'flex', flexDirection: 'column',
+                }}>
+                    <div style={{
+                        padding: '6px 8px', fontSize: '11px', fontWeight: 600,
+                        color: theme.textMuted, flexShrink: 0,
+                    }}>{i18n.bookmarks}</div>
+                    {this.bookmarks.length === 0 ? (
+                        <div style={{ padding: '10px 8px', fontSize: '12px', color: theme.textFaint }}>
+                            {i18n.noBookmarks}
+                        </div>
+                    ) : this.bookmarks.map(bp => (
+                        <div key={bp} className={css.flexRow} style={{
+                            alignItems: 'center', gap: '2px',
+                            borderRadius: theme.radiusSm, padding: '1px 1px 1px 6px',
+                        }}>
+                            <button onClick={() => this.gotoBookmark(bp)} style={{
+                                display: 'flex', alignItems: 'center', gap: '8px',
+                                flexGrow: 1, minWidth: 0, background: 'transparent', border: 'none',
+                                padding: '7px 2px', cursor: 'pointer', textAlign: 'left',
+                            }}>
+                                <img src={getIconUrl('folder.svg')} style={{ width: '15px', height: '15px', flexShrink: 0 }} />
+                                <span style={{ minWidth: 0, display: 'flex', flexDirection: 'column' }}>
+                                    <span style={{
+                                        fontSize: '12.5px', color: theme.text,
+                                        overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+                                    }}>{this.bookmarkName(bp)}</span>
+                                    {bp !== '' && (
+                                        <span style={{
+                                            fontSize: '10.5px', color: theme.textFaint,
+                                            overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+                                        }}>{bp}</span>
+                                    )}
+                                </span>
+                            </button>
+                            <button onClick={() => this.removeBookmark(bp)} title={i18n.removeBookmark} style={{
+                                width: '24px', height: '24px', flexShrink: 0,
+                                display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+                                background: 'transparent', border: 'none', cursor: 'pointer', opacity: 0.55,
+                            }}>
+                                <img src={getIconUrl('x.svg')} style={{ width: '13px', height: '13px' }} />
+                            </button>
+                        </div>
+                    ))}
+                    <div style={{ height: '1px', background: theme.border, margin: '4px 6px', flexShrink: 0 }} />
+                    <button onClick={() => { this.toggleBookmark(); this.setState({ bookmarksMenuOpen: false }) }} style={{
+                        display: 'flex', alignItems: 'center', gap: '8px',
+                        background: 'transparent', border: 'none', borderRadius: theme.radiusSm,
+                        padding: '9px 8px', fontSize: '12.5px', cursor: 'pointer', textAlign: 'left',
+                        color: currentBookmarked ? theme.danger : theme.primary,
+                    }}>
+                        <img src={getIconUrl('star.svg')} style={{ width: '15px', height: '15px' }} />
+                        {currentBookmarked ? i18n.removeBookmark : i18n.addBookmark}
+                    </button>
+                </div>
+            </div>
+        )
+    }
+
     renderToolbar() {
         let hasSel = this.selected.size > 0
         if (this.isMobile) {
@@ -855,15 +781,20 @@ export class FileExplorer extends JsxClassComponent<{ fs: SimpleFileSystem; init
                         <img src={getIconUrl('check-square.svg')} style={icon16} />
                     </button>
                     <span style={{ flexGrow: 1 }} />
-                    <button onClick={() => this.setState({ moreMenuOpen: !this.moreMenuOpen })} style={toolBtn} title={i18n.actions}>
+                    <button onClick={() => this.setState({ bookmarksMenuOpen: !this.bookmarksMenuOpen, moreMenuOpen: false })} style={toolBtn} title={i18n.bookmarks}>
+                        <img src={getIconUrl('star.svg')} style={icon16} />
+                    </button>
+                    <button onClick={() => this.setState({ moreMenuOpen: !this.moreMenuOpen, bookmarksMenuOpen: false })} style={toolBtn} title={i18n.actions}>
                         <img src={getIconUrl('more-vertical.svg')} style={icon16} />
                     </button>
+                    {this.bookmarksMenuOpen && this.renderBookmarksMenu()}
                     {this.moreMenuOpen && this.renderMoreMenu(hasSel)}
                 </div>
             )
         }
         return (
             <div className={css.flexRow} style={{
+                position: 'relative',
                 alignItems: 'center', gap: '6px', padding: '8px 12px',
                 background: theme.cardBg, borderBottom: '1px solid ' + theme.border, flexWrap: 'wrap',
             }}>
@@ -884,6 +815,9 @@ export class FileExplorer extends JsxClassComponent<{ fs: SimpleFileSystem; init
                 <button onClick={() => this.doCut()} style={toolBtnText} disabled={!hasSel}><img src={getIconUrl('scissors.svg')} style={icon14} />{i18n.cut}</button>
                 <button onClick={() => this.doPaste()} style={toolBtnText} disabled={this.clipboard.paths.length === 0}><img src={getIconUrl('clipboard.svg')} style={icon14} />{i18n.paste}</button>
                 <div style={{ flexGrow: 1 }} />
+                <button onClick={() => this.setState({ bookmarksMenuOpen: !this.bookmarksMenuOpen })} style={toolBtn} title={i18n.bookmarks}>
+                    <img src={getIconUrl('star.svg')} style={icon16} />
+                </button>
                 <button
                     onClick={(e) => { let r = (e.currentTarget as HTMLElement).getBoundingClientRect(); this.showDirectoryMenu(r.left, r.bottom) }}
                     style={toolBtn}
@@ -891,6 +825,7 @@ export class FileExplorer extends JsxClassComponent<{ fs: SimpleFileSystem; init
                 >
                     <img src={getIconUrl('more-vertical.svg')} style={icon16} />
                 </button>
+                {this.bookmarksMenuOpen && this.renderBookmarksMenu()}
             </div>
         )
     }
@@ -1023,6 +958,14 @@ export class FileExplorer extends JsxClassComponent<{ fs: SimpleFileSystem; init
                         background: theme.cardBg, borderBottom: '1px solid ' + theme.border,
                     }}>
                         <div style={{ flexGrow: 1, minWidth: 0 }}>{this.renderBreadcrumb()}</div>
+                        <button
+                            onClick={() => this.toggleBookmark()}
+                            style={this.isBookmarked(this.currPath)
+                                ? { ...toolBtn, background: theme.primarySoft, borderColor: theme.primary } : toolBtn}
+                            title={this.isBookmarked(this.currPath) ? i18n.removeBookmark : i18n.addBookmark}
+                        >
+                            <img src={getIconUrl('star.svg')} style={icon16} />
+                        </button>
                         <button onClick={() => this.startEditPath()} style={toolBtn} title={i18n.editPath}>
                             <img src={getIconUrl('edit-3.svg')} style={icon16} />
                         </button>
@@ -1070,6 +1013,11 @@ export class FileExplorer extends JsxClassComponent<{ fs: SimpleFileSystem; init
             items.push({ label: i18n.copy, icon: 'copy.svg', action: () => { this.doCopy(); this.closeContextMenu() } })
             items.push({ label: i18n.cut, icon: 'scissors.svg', action: () => { this.doCut(); this.closeContextMenu() } })
             items.push({ label: i18n.copyPath, icon: 'link.svg', action: () => { this.doCopyPath(cm.targetPath!); this.closeContextMenu() } })
+            if (!isFile) items.push({
+                label: this.isBookmarked(cm.targetPath!) ? i18n.removeBookmark : i18n.addBookmark,
+                icon: 'star.svg',
+                action: () => { this.toggleBookmark(cm.targetPath!); this.closeContextMenu() },
+            })
             items.push({ separator: true } as any)
             items.push({ label: i18n.rename, icon: 'edit-2.svg', action: () => { this.closeContextMenu(); this.doRename() } })
             if (isFile) items.push({ label: i18n.download, icon: 'download.svg', action: () => { this.doDownload(cm.targetPath!); this.closeContextMenu() } })
@@ -1082,6 +1030,11 @@ export class FileExplorer extends JsxClassComponent<{ fs: SimpleFileSystem; init
             items.push({ label: i18n.selectAll, icon: 'check-square.svg', action: () => { this.doSelectAll(); this.closeContextMenu() } })
             items.push({ separator: true } as any)
             items.push({ label: i18n.refresh, icon: 'refresh-cw.svg', action: () => { this.doRefresh(); this.closeContextMenu() } })
+            items.push({
+                label: this.isBookmarked(this.currPath) ? i18n.removeBookmark : i18n.addBookmark,
+                icon: 'star.svg',
+                action: () => { this.toggleBookmark(); this.closeContextMenu() },
+            })
         }
         return (
             <ContextMenu x={cm.x} y={cm.y} items={items} onClose={() => this.closeContextMenu()} />
