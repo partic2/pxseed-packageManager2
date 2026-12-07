@@ -380,53 +380,91 @@ export class FileExplorer extends JsxClassComponent<{
     }
 
     // ---- File open with dynamic handler ----------------------------------
-    async openFile(filePath: string) {
+    async openFile(filePath: string, opts?: { choose?: boolean }) {
+        if (opts?.choose === true) {
+            // 显式选择打开方式：不要求存在匹配的处理器，
+            // 列出所有已注册处理器（如用二进制编辑器打开未知类型）
+            let all = this.getHandlersForOpenWith(filePath)
+            if (all.length === 0) {
+                await alert(i18n.noHandler)
+                return
+            }
+            let chosen = await this.pickHandler(all)
+            if (chosen != null) await this.runHandler(chosen, filePath)
+            return
+        }
         let handlers = fileHandlerRegistry.findAllHandlers(filePath)
         if (handlers.length === 0) {
             await alert(i18n.noHandler)
             return
         }
-        // If only one handler (or the top one is the only real one besides download), open directly
+        // 默认打开：仅一个明确匹配的处理器时直接打开，否则让用户选择
         let nonCatchAll = handlers.filter(h => !h.extension.includes('*'))
         if (nonCatchAll.length <= 1) {
-            try {
-                await handlers[0].open({ fs: this.fs }, filePath)
-            } catch (err: any) {
-                throwIfAbortError(err)
-                alert('Open failed: ' + err.message)
-            }
+            await this.runHandler(handlers[0], filePath)
             return
         }
-        // Multiple handlers: let user choose
         let chosen = await this.pickHandler(handlers)
-        if (chosen != null) {
-            try {
-                await chosen.open({ fs: this.fs }, filePath)
-            } catch (err: any) {
-                throwIfAbortError(err)
-                alert('Open failed: ' + err.message)
-            }
+        if (chosen != null) await this.runHandler(chosen, filePath)
+    }
+
+    /** Open With 列表：匹配的处理器优先，之后是可强制使用的其他处理器 */
+    getHandlersForOpenWith(filePath: string): FileHandler[] {
+        let matched = fileHandlerRegistry.findAllHandlers(filePath)
+        let rest = fileHandlerRegistry.handlers.filter(h => !matched.includes(h))
+        return matched.concat(rest)
+    }
+
+    private async runHandler(handler: FileHandler, filePath: string) {
+        try {
+            await handler.open({ fs: this.fs }, filePath)
+        } catch (err: any) {
+            throwIfAbortError(err)
+            await alert('Open failed: ' + (err?.message ?? String(err)))
         }
     }
 
     async pickHandler(handlers: FileHandler[]): Promise<FileHandler | null> {
-        return new Promise(async (resolve) => {
-            let dlg = await prompt(
-                <div className={css.flexColumn} style={{ gap: '6px', minWidth: '280px' }}>
+        type PromptHandle = Awaited<ReturnType<typeof prompt>>
+        let dlg: PromptHandle | null = null
+        let picked = await new Promise<FileHandler | null>(async (resolve) => {
+            dlg = await prompt(
+                <div className={css.flexColumn} style={{
+                    gap: '6px', minWidth: '300px', maxWidth: '70vw',
+                    maxHeight: '60vh', overflow: 'auto',
+                }}>
                     {handlers.map((h, i) => (
-                        <a key={i} href="javascript:;" onClick={() => { resolve(h); dlg.close() }}
-                            className={css.simpleCard} style={{ padding: '8px 12px', display: 'block', textDecoration: 'none', color: theme.text }}>
-                            {h.title} <span style={{ color: theme.textFaint, fontSize: '11px' }}>({h.extension.join(', ')})</span>
-                        </a>
+                        <button
+                            key={i}
+                            onClick={() => { resolve(h); dlg?.close() }}
+                            className={css.simpleCard}
+                            style={{
+                                display: 'flex', alignItems: 'center', gap: '8px',
+                                padding: '8px 10px', textAlign: 'left', cursor: 'pointer',
+                                background: '#fff', border: '1px solid ' + theme.border,
+                                borderRadius: theme.radiusSm, color: theme.text,
+                            }}
+                        >
+                            <img src={getIconUrl(getHandlerIcon(h.title))} style={icon16} />
+                            <span style={{ minWidth: 0 }}>
+                                <span style={{ display: 'block', fontSize: '12.5px', fontWeight: 600 }}>{h.title}</span>
+                                <span style={{
+                                    display: 'block', fontSize: '10.5px', color: theme.textFaint,
+                                    overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+                                }}>{h.extension.join(', ')}</span>
+                            </span>
+                        </button>
                     ))}
+                    <button
+                        onClick={() => { resolve(null); dlg?.close() }}
+                        style={{ ...toolBtnText, justifyContent: 'center', marginTop: '4px' }}
+                    >{i18n.cancel}</button>
                 </div>,
-                i18n.openWith
+                { title: i18n.openWith, noButton: true }
             )
-            if ((await dlg.response.get()) === 'cancel') {
-                dlg.close()
-                resolve(null)
-            }
+            dlg.response.get().then(() => resolve(null))
         })
+        return picked
     }
 
     // ---- Actions ----------------------------------------------------------
@@ -720,7 +758,15 @@ export class FileExplorer extends JsxClassComponent<{
     }
 
     renderMoreMenu(hasSel: boolean) {
+        let singleSel = this.selected.size === 1 ? Array.from(this.selected)[0] : null
+        let singleChild = singleSel != null ? this.children.find(c => path.join(this.currPath, c.name) === singleSel) : undefined
+        let openWithTarget = singleChild?.type === 'file' ? singleSel : null
         let items: { label: string; icon: Parameters<typeof getIconUrl>[0]; action: () => void; disabled?: boolean; danger?: boolean }[] = [
+            {
+                label: i18n.openWith, icon: 'external-link.svg',
+                action: () => { if (openWithTarget != null) this.openFile(openWithTarget, { choose: true }) },
+                disabled: openWithTarget == null,
+            },
             { label: i18n.rename, icon: 'edit-2.svg', action: () => this.doRename(), disabled: !hasSel },
             { label: i18n.delete, icon: 'trash-2.svg', action: () => this.doDelete(), disabled: !hasSel, danger: true },
             { label: i18n.copy, icon: 'copy.svg', action: () => this.doCopy(), disabled: !hasSel },
@@ -1120,7 +1166,7 @@ export class FileExplorer extends JsxClassComponent<{
         let items: { label: string; icon?: string; danger?: boolean; action: () => void; disabled?: boolean; separator?: boolean }[] = []
         if (isItem) {
             items.push({ label: i18n.open, icon: 'play.svg', action: () => { this.closeContextMenu(); this.openPath(cm.targetPath!) } })
-            if (isFile) items.push({ label: i18n.openWith, icon: 'external-link.svg', action: () => { this.closeContextMenu(); this.openFile(cm.targetPath!) } })
+            if (isFile) items.push({ label: i18n.openWith, icon: 'external-link.svg', action: () => { this.closeContextMenu(); this.openFile(cm.targetPath!, { choose: true }) } })
             items.push({ separator: true } as any)
             items.push({ label: i18n.copy, icon: 'copy.svg', action: () => { this.doCopy(); this.closeContextMenu() } })
             items.push({ label: i18n.cut, icon: 'scissors.svg', action: () => { this.doCut(); this.closeContextMenu() } })
@@ -1156,6 +1202,16 @@ export class FileExplorer extends JsxClassComponent<{
 
 const icon14: React.CSSProperties = { width: '14px', height: '14px' } as any
 const icon16: React.CSSProperties = { width: '16px', height: '16px' } as any
+
+function getHandlerIcon(title: string): Parameters<typeof getIconUrl>[0] {
+    let t = title.toLowerCase()
+    if (t.includes('code')) return 'code.svg'
+    if (t.includes('text')) return 'file-text.svg'
+    if (t.includes('image')) return 'image.svg'
+    if (t.includes('media') || t.includes('video') || t.includes('audio')) return 'film.svg'
+    if (t.includes('download')) return 'download.svg'
+    return 'file.svg'
+}
 
 const crumbStyle: React.CSSProperties = {
     padding: '2px 6px', borderRadius: '4px', color: theme.primary, textDecoration: 'none', fontSize: '13px',
@@ -1209,10 +1265,6 @@ class FileRow extends JsxClassComponent<FileRowProps> {
     sizeWidth!: number
     modifiedWidth!: number
     isRenaming!: boolean
-    onRenameCommit!: (newName: string) => void
-    onRenameCancel!: () => void
-    onClick!: (ev: any) => void
-    onContextMenu!: (ev: any) => void
 
     // state (synced to fields via setState)
     size: number = -1
@@ -1227,7 +1279,7 @@ class FileRow extends JsxClassComponent<FileRowProps> {
     }
     async componentDidMount() {
         try {
-            let st = await this.fs.stat(this.fullPath)
+            let st = await this.props.fs.stat(this.props.fullPath)
             this.setState({ size: st.size, mtime: st.mtime })
         } catch { }
     }
@@ -1246,24 +1298,24 @@ class FileRow extends JsxClassComponent<FileRowProps> {
     }
     finishRename() {
         if (this.renameCancelled) return
-        this.onRenameCommit(this.editValue)
+        this.renameCancelled = true
+        let explorer = this.getAncestorJsxClassComponents({ clazz: FileExplorer, count: 1 })
+        if (explorer.length > 0) explorer[0].commitRename(this.fullPath, this.editValue)
     }
     cancelRename() {
         this.renameCancelled = true
-        this.onRenameCancel()
+        let explorer = this.getAncestorJsxClassComponents({ clazz: FileExplorer, count: 1 })
+        if (explorer.length > 0) explorer[0].setState({ renamingPath: null })
     }
     jsx() {
-        let { name, type, selected, onClick, isRenaming } = this
+        let { name, type, selected, isRenaming } = this
         return (
             <div
                 onClick={(ev)=>{
-                    onClick(ev);
-                    if(ev.defaultPrevented) return;
+                    // “..” 与普通文件夹保持一致：单击不动作，双击才进入
+                    if (this.name == '..') return
                     let explorer=this.getAncestorJsxClassComponents({clazz:FileExplorer,count:1});
                     if(explorer.length>0){
-                        if(this.name=='..'){
-                            explorer[0].openPath(explorer[0].getParentPath(this.fullPath))
-                        }
                         explorer[0].onItemClick(this.fullPath,ev);
                     }
                 }}
@@ -1271,7 +1323,7 @@ class FileRow extends JsxClassComponent<FileRowProps> {
                     let explorer=this.getAncestorJsxClassComponents({clazz:FileExplorer,count:1});
                     if(explorer.length>0){
                         if (this.name=='..'){
-                            explorer[0].openPath(explorer[0].getParentPath(this.fullPath))
+                            explorer[0].openPath(explorer[0].getParentPath(explorer[0].currPath))
                         }
                         else if (!explorer[0].multiSelectMode){
                             explorer[0].onRowOpen(this.fullPath, this.type)

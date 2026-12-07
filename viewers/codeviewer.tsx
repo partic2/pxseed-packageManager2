@@ -151,9 +151,15 @@ export class CodeFileHandler extends FileHandler {
     async open(ctx: FileHandlerContext, filePath: string) {
         let data = await ctx.fs.readAll(filePath)
         let text = data != null ? new TextDecoder().decode(data) : ''
+        // CodeMirror 采用 100% 高度布局，若窗口按内容自适应会得到 0 高度，
+        // 因此这里为窗口指定初始尺寸。
+        let width = Math.max(320, Math.min(900, window.innerWidth - 40))
+        let height = Math.max(240, Math.min(640, window.innerHeight - 40))
+        let left = Math.max(0, Math.floor((window.innerWidth - width) / 2))
+        let top = Math.max(0, Math.floor((window.innerHeight - height) / 2))
         await openNewWindow(
             <CodeViewer fs={ctx.fs} filePath={filePath} text={text} byteLength={data?.byteLength ?? 0} />,
-            { title: 'Code: ' + getFileName(filePath) }
+            { title: 'Code: ' + getFileName(filePath), initialLayout: { left, top, width, height } }
         )
     }
 }

@@ -3,6 +3,7 @@ import { TextFileHandler } from './textviewer'
 import { CodeFileHandler } from './codeviewer'
 import { ImageFileHandler } from './imageviewer'
 import { MediaFileHandler } from './mediaviewer'
+import { BinaryFileHandler } from './binaryviewer'
 import { DownloadFileHandler } from './downloadfile'
 
 let registered = false
@@ -18,5 +19,6 @@ export function registerBuiltinFileHandlers() {
     fileHandlerRegistry.register(new TextFileHandler())
     fileHandlerRegistry.register(new ImageFileHandler())
     fileHandlerRegistry.register(new MediaFileHandler())
+    fileHandlerRegistry.register(new BinaryFileHandler())
     fileHandlerRegistry.register(new DownloadFileHandler())
 }
