@@ -77,7 +77,17 @@ let i18n = {
     windowList: 'Windows',
     noWindows: 'No open windows',
     scanQr: 'Scan QR',
-    more: 'More'
+    more: 'More',
+    proxySettings: 'HTTP Proxy',
+    proxyEnable: 'Enable HTTP proxy',
+    proxyUrl: 'Proxy URL',
+    proxyUsername: 'Username (optional)',
+    proxyPassword: 'Password (optional)',
+    testProxy: 'Test',
+    proxyTestOk: 'Proxy connection OK.',
+    proxySaved: 'Saved.',
+    on: 'On',
+    off: 'Off'
 }
 
 if (language.get().split('-').includes('zh')) {
@@ -131,6 +141,16 @@ if (language.get().split('-').includes('zh')) {
     i18n.noWindows = '暂无打开的窗口'
     i18n.scanQr = '扫描二维码'
     i18n.more = '更多'
+    i18n.proxySettings = 'HTTP 代理'
+    i18n.proxyEnable = '启用 HTTP 代理'
+    i18n.proxyUrl = '代理地址'
+    i18n.proxyUsername = '用户名（可选）'
+    i18n.proxyPassword = '密码（可选）'
+    i18n.testProxy = '测试'
+    i18n.proxyTestOk = '代理连接正常。'
+    i18n.proxySaved = '已保存。'
+    i18n.on = '启用'
+    i18n.off = '关闭'
 }
 
 // ---------------------------------------------------------------------------
@@ -148,6 +168,12 @@ let remoteModule = {
             await (await getPersistentRegistered(ServerHostWorker1RpcName))!.ensureConnected(),
             'partic2/CodeRunner/jsutils2'
         ) as typeof import('partic2/CodeRunner/jsutils2')
+    }),
+    proxySettings: new Singleton(async () => {
+        return await importRemoteModule(
+            await (await getPersistentRegistered(ServerHostWorker1RpcName))!.ensureConnected(),
+            'partic2/packageManager2/registry'
+        ) as typeof import('./registry')
     })
 }
 
@@ -575,6 +601,13 @@ interface PackagePanelState {
     moreMenuOpen: boolean
 }
 
+interface ToolbarAction {
+    icon: Parameters<typeof getIconUrl>[0]
+    label: string
+    run: () => void
+    group: number
+}
+
 class PackagePanel extends React.Component<{}, PackagePanelState> {
     rref = {
         installInput: new ReactRefEx<TextEditor>(),
@@ -909,6 +942,74 @@ import2env('partic2/packageManager/registry');`,
         await setPackageManagerWebuiEntry({module:'partic2/packageManager/webui2',func:'main'});
         location.reload();
     }
+    async showProxySettings() {
+        try {
+            let proxySettings = await remoteModule.proxySettings.get()
+            let current = await proxySettings.getHttpProxyConfig()
+            let result = await promptWithForm(<SimpleReactForm1>{(form1) => {
+                let read = () => ({
+                    enabled: (form1.getRefForInput('enabled').current?.value as string) === 'on',
+                    url: ((form1.getRefForInput('url').current?.value as string) ?? '').trim(),
+                    username: (((form1.getRefForInput('username').current?.value as string) ?? '').trim()) || undefined,
+                    password: ((form1.getRefForInput('password').current?.value as string) ?? '') || undefined,
+                })
+                let test = async () => {
+                    let cfg = read()
+                    if (!cfg.enabled || cfg.url === '') {
+                        await alert(i18n.proxyUrl + '?', i18n.proxySettings)
+                        return
+                    }
+                    try {
+                        await proxySettings.testHttpProxy(cfg)
+                        await alert(i18n.proxyTestOk, i18n.proxySettings)
+                    } catch (err: any) {
+                        throwIfAbortError(err)
+                        await alert('Failed: ' + (err.message ?? String(err)) + (err.remoteStack ?? ''), i18n.error)
+                    }
+                }
+                return <div style={{ padding: '8px', minWidth: '380px' }}>
+                    <div style={formLabelStyle}>{i18n.proxyEnable}:</div>
+                    <select style={textInputStyle} ref={form1.getRefForInput('enabled')}>
+                        <option value='off'>{i18n.off}</option>
+                        <option value='on'>{i18n.on}</option>
+                    </select>
+                    <div style={formLabelStyle}>{i18n.proxyUrl}:</div>
+                    <div><input style={textInputStyle} ref={form1.getRefForInput('url')} type='text' placeholder='http://127.0.0.1:7890' /></div>
+                    <div style={formLabelStyle}>{i18n.proxyUsername}:</div>
+                    <div><input style={textInputStyle} ref={form1.getRefForInput('username')} type='text' /></div>
+                    <div style={formLabelStyle}>{i18n.proxyPassword}:</div>
+                    <div><input style={textInputStyle} ref={form1.getRefForInput('password')} type='password' /></div>
+                    <div className={css.flexRow} style={{ marginTop: '10px' }}>
+                        <button style={secondaryBtnStyle} onClick={() => test()}>{i18n.testProxy}</button>
+                    </div>
+                </div>
+            }}</SimpleReactForm1>, {
+                title: i18n.proxySettings,
+                initialValue: {
+                    enabled: current.enabled ? 'on' : 'off',
+                    url: current.url,
+                    username: current.username ?? '',
+                    password: current.password ?? '',
+                }
+            })
+            if (result == null) return
+            let cfg = {
+                enabled: result.enabled === 'on',
+                url: (result.url as string).trim(),
+                username: ((result.username as string) ?? '').trim() || undefined,
+                password: ((result.password as string) ?? '') || undefined,
+            }
+            if (cfg.enabled && cfg.url === '') {
+                await alert(i18n.proxyUrl + '?', i18n.proxySettings)
+                return
+            }
+            await proxySettings.setHttpProxyConfig(cfg)
+            await alert(i18n.proxySaved, i18n.proxySettings)
+        } catch (err: any) {
+            throwIfAbortError(err)
+            await alert('Failed: ' + (err.message ?? String(err)) + (err.remoteStack ?? ''), i18n.error)
+        }
+    }
     // ---- Render -----------------------------------------------------------
     private renderSearchBox(): React.VNode {
         return (
@@ -949,17 +1050,41 @@ import2env('partic2/packageManager/registry');`,
             </div>
         )
     }
-    private renderMoreMenu(busy: boolean): React.VNode {
-        let items: [Parameters<typeof getIconUrl>[0], string, () => void][] = [
-            ['upload.svg', i18n.exportInstallation, () => this.exportPackagesInstallation()],
-            ['download-cloud.svg', i18n.importInstallation, () => this.importPackagesInstallation()],
-            ['zap.svg', i18n.upgradeCorePackages, () => this.upgradeCorePackages()],
-            ['database.svg', i18n.updatePackageIndex, () => this.updatePackageIndex()],
-            ['trash.svg', i18n.cleanPackageInstallCache, () => this.cleanPackageInstallCache()],
-            ['folder.svg', i18n.fileManager, () => this.openFileManager()],
-            ['book-open.svg', i18n.openNotebook, () => this.openNotebook()],
-            ['arrow-left.svg', i18n.backToV1, () => this.backToV1()],
+    //Single source of truth for toolbar actions, shared by the desktop toolbar
+    //and the mobile "more" menu so both always expose the same entries.
+    private toolbarActions(): ToolbarAction[] {
+        return [
+            { icon: 'upload.svg', label: i18n.exportInstallation, run: () => this.exportPackagesInstallation(), group: 1 },
+            { icon: 'download-cloud.svg', label: i18n.importInstallation, run: () => this.importPackagesInstallation(), group: 1 },
+            { icon: 'zap.svg', label: i18n.upgradeCorePackages, run: () => this.upgradeCorePackages(), group: 2 },
+            { icon: 'database.svg', label: i18n.updatePackageIndex, run: () => this.updatePackageIndex(), group: 2 },
+            { icon: 'trash.svg', label: i18n.cleanPackageInstallCache, run: () => this.cleanPackageInstallCache(), group: 2 },
+            { icon: 'folder.svg', label: i18n.fileManager, run: () => this.openFileManager(), group: 3 },
+            { icon: 'globe.svg', label: i18n.proxySettings, run: () => this.showProxySettings(), group: 3 },
+            { icon: 'book-open.svg', label: i18n.openNotebook, run: () => this.openNotebook(), group: 3 },
+            { icon: 'arrow-left.svg', label: i18n.backToV1, run: () => this.backToV1(), group: 3 },
         ]
+    }
+    private renderDesktopActions(busy: boolean): React.VNode[] {
+        let out: React.VNode[] = []
+        let actions = this.toolbarActions()
+        actions.forEach((t1, idx) => {
+            if (idx > 0 && actions[idx - 1].group !== t1.group) {
+                //Last group is pushed to the right by a flexible spacer; other groups get a thin divider.
+                out.push(t1.group === 3
+                    ? <span key={'spacer'} style={{ flexGrow: 1 }} />
+                    : <span key={'sep' + idx} style={{ width: '1px', height: '20px', background: theme.border, margin: '0 4px' }} />)
+            }
+            out.push(
+                <button key={t1.label} onClick={t1.run} style={ghostBtnStyle} disabled={busy} title={t1.label}>
+                    <img src={getIconUrl(t1.icon)} style={btnIcon} />{t1.label}
+                </button>
+            )
+        })
+        return out
+    }
+    private renderMoreMenu(busy: boolean): React.VNode {
+        let items = this.toolbarActions()
         return (
             <div>
                 <div style={{ position: 'fixed', inset: 0, zIndex: 999 }}
@@ -971,15 +1096,15 @@ import2env('partic2/packageManager/registry');`,
                     padding: '4px', minWidth: '170px', display: 'flex', flexDirection: 'column',
                 }}>
                     {items.map(t1 => (
-                        <button key={t1[1]} disabled={busy}
-                            onClick={() => { this.setState({ moreMenuOpen: false }); t1[2]() }}
+                        <button key={t1.label} disabled={busy}
+                            onClick={() => { this.setState({ moreMenuOpen: false }); t1.run() }}
                             style={{
                                 display: 'flex', alignItems: 'center', gap: '8px',
                                 background: 'transparent', border: 'none', borderRadius: theme.radiusSm,
                                 padding: '9px 10px', fontSize: '13px', color: theme.text,
                                 cursor: 'pointer', textAlign: 'left', whiteSpace: 'nowrap',
                             }}>
-                            <img src={getIconUrl(t1[0])} style={{ width: '16px', height: '16px' }} />{t1[1]}
+                            <img src={getIconUrl(t1.icon)} style={{ width: '16px', height: '16px' }} />{t1.label}
                         </button>
                     ))}
                 </div>
@@ -1062,33 +1187,7 @@ import2env('partic2/packageManager/registry');`,
                         <button onClick={() => this.showCreatePackage()} style={secondaryBtnStyle} disabled={busy}>
                             <img src={getIconUrl('plus.svg')} style={btnIcon} />{i18n.createPackage}
                         </button>
-                        <span style={{ width: '1px', height: '20px', background: theme.border, margin: '0 4px' }} />
-                        <button onClick={() => this.exportPackagesInstallation()} style={ghostBtnStyle} disabled={busy} title={i18n.exportInstallation}>
-                            <img src={getIconUrl('upload.svg')} style={btnIcon} />{i18n.exportInstallation}
-                        </button>
-                        <button onClick={() => this.importPackagesInstallation()} style={ghostBtnStyle} disabled={busy} title={i18n.importInstallation}>
-                            <img src={getIconUrl('download-cloud.svg')} style={btnIcon} />{i18n.importInstallation}
-                        </button>
-                        <span style={{ width: '1px', height: '20px', background: theme.border, margin: '0 4px' }} />
-                        <button onClick={() => this.upgradeCorePackages()} style={ghostBtnStyle} disabled={busy} title={i18n.upgradeCorePackages}>
-                            <img src={getIconUrl('zap.svg')} style={btnIcon} />{i18n.upgradeCorePackages}
-                        </button>
-                        <button onClick={() => this.updatePackageIndex()} style={ghostBtnStyle} disabled={busy} title={i18n.updatePackageIndex}>
-                            <img src={getIconUrl('database.svg')} style={btnIcon} />{i18n.updatePackageIndex}
-                        </button>
-                        <button onClick={() => this.cleanPackageInstallCache()} style={ghostBtnStyle} disabled={busy} title={i18n.cleanPackageInstallCache}>
-                            <img src={getIconUrl('trash.svg')} style={btnIcon} />{i18n.cleanPackageInstallCache}
-                        </button>
-                        <span style={{ flexGrow: 1 }} />
-                        <button onClick={() => this.openFileManager()} style={ghostBtnStyle} disabled={busy} title={i18n.fileManager}>
-                            <img src={getIconUrl('folder.svg')} style={btnIcon} />{i18n.fileManager}
-                        </button>
-                        <button onClick={() => this.openNotebook()} style={ghostBtnStyle} disabled={busy} title={i18n.openNotebook}>
-                            <img src={getIconUrl('book-open.svg')} style={btnIcon} />{i18n.openNotebook}
-                        </button>
-                        <button onClick={() => this.backToV1()} style={ghostBtnStyle} disabled={busy} title={i18n.backToV1}>
-                            <img src={getIconUrl('arrow-left.svg')} style={btnIcon} />{i18n.backToV1}
-                        </button>
+                        {this.renderDesktopActions(busy)}
                     </div>
                 )}
 
@@ -1266,6 +1365,8 @@ export async function main(cmd: string) {
                 })
             }
         }
+        //Load the worker module that replaces git's default http client with the configured proxy.
+        remoteModule.proxySettings.get().then(mod => mod.installGitHttpClient()).catch(() => { })
         openNewWindow(<PackagePanel />, { title: i18n.packageManager, layoutHint: __name__ + '.PackagePanel', windowOptions: { closeIcon: null } })
         enableFloatTaskListView()
         for (let t1 of await webuiStartupExecuteFunction.iter()) {
