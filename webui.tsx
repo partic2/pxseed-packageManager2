@@ -1,9 +1,9 @@
 import * as React from 'preact'
 import { ReactRefEx, css } from 'partic2/pComponentUi/domui'
 import { bindToRemoteRpcTask, easyCallRemoteJsonFunction, getPersistentRegistered, importRemoteModule, ServerHostWorker1Rpc, ServerHostWorker1RpcName } from 'partic2/pxprpcClient/registry'
-import { LogHandlerArg0, Task, assert, requirejs, throwIfAbortError } from 'partic2/jsutils1/base'
+import { GenerateRandomString, LogHandlerArg0, Task, assert, requirejs, throwIfAbortError } from 'partic2/jsutils1/base'
 import { GetPersistentConfig, getResourceManager, path, RequestDownload, SavePersistentConfig, selectFile, useDeviceWidth } from 'partic2/jsutils1/webutils'
-import { promptWithForm, SimpleReactForm1 } from 'partic2/pComponentUi/input'
+import { promptWithForm, SimpleReactForm1, ValueCheckBox } from 'partic2/pComponentUi/input'
 import { alert, confirm, prompt, ensureRootWindowContainer, language, rootWindowGroup, appendFloatWindow, removeFloatWindow, WindowComponent } from 'partic2/pComponentUi/window'
 import { Singleton, utf8conv } from 'partic2/CodeRunner/jsutils2'
 import { setPackageManagerWebuiEntry } from 'partic2/packageManager/webui'
@@ -15,11 +15,10 @@ export var __name__ = requirejs.getLocalRequireModule(require)
 import type * as registryModType from 'partic2/packageManager/registry'
 import type { PxseedConfig } from 'pxseedBuildScript/buildlib'
 import { PlainTextEditorInput, TextEditor } from 'partic2/pComponentUi/texteditor'
-import { DefaultWorkspaceWindowComponent, NewWindowHandleLists, openNewWindow, openNewWindowPipeline } from 'partic2/pComponentUi/workspace'
+import { DefaultWorkspaceWindowComponent, NewWindowHandle, NewWindowHandleLists, openNewWindow, openNewWindowPipeline } from 'partic2/pComponentUi/workspace'
 import { ReactDragController } from 'partic2/pComponentUi/transform'
 import { getSimpleFileSystemFromPxprpc, getSimpleFileSysteNormalizedWWWRoot } from 'partic2/CodeRunner/JsEnviron'
 import { getIconUrl } from 'partic2/pxseedMedia1/index1'
-import { SimpleLogViewer } from '../CodeRunner/Component1'
 import { StyledWindow } from './windowstyle'
 
 let resourceManager = getResourceManager(__name__)
@@ -87,7 +86,28 @@ let i18n = {
     proxyTestOk: 'Proxy connection OK.',
     proxySaved: 'Saved.',
     on: 'On',
-    off: 'Off'
+    off: 'Off',
+    viewLog: 'Logs',
+    logTitle: 'Operation Log',
+    clearLog: 'Clear',
+    logEmpty: 'No log output yet.',
+    installDone: 'Installation finished',
+    uninstallDone: 'Uninstall finished',
+    upgradeDone: 'Upgrade finished',
+    upgradeCoreDone: 'Core packages upgraded',
+    cleanDone: 'Cache cleaned',
+    updateIndexDone: 'Package index updated',
+    syncRemotes: 'Sync Git Remotes',
+    syncRemotesHint: 'Set the git remotes of each selected package repository to match the repositories registered for its scope in RepositoriesRegistry. Remotes that are not registered will be removed.',
+    syncingRemotes: 'Syncing git remotes...',
+    checkingRemotes: 'Checking git remotes...',
+    syncRemotesNone: 'No package git repository with registered repositories was found.',
+    syncRemotesAllInSync: 'All git remotes are already in sync.',
+    remoteInSync: 'in sync',
+    syncRemotesDone: 'Git remotes synced',
+    syncRemotesSkipped: 'skipped',
+    remoteSkipNotGit: 'not a git repository',
+    remoteSkipNoRepo: 'no repository registered'
 }
 
 if (language.get().split('-').includes('zh')) {
@@ -151,6 +171,27 @@ if (language.get().split('-').includes('zh')) {
     i18n.proxySaved = '已保存。'
     i18n.on = '启用'
     i18n.off = '关闭'
+    i18n.viewLog = '日志'
+    i18n.logTitle = '操作日志'
+    i18n.clearLog = '清空'
+    i18n.logEmpty = '暂无日志输出。'
+    i18n.installDone = '安装完成'
+    i18n.uninstallDone = '卸载完成'
+    i18n.upgradeDone = '升级完成'
+    i18n.upgradeCoreDone = '核心包升级完成'
+    i18n.cleanDone = '缓存清理完成'
+    i18n.updateIndexDone = '索引更新完成'
+    i18n.syncRemotes = '同步 Git Remote'
+    i18n.syncRemotesHint = '将所选包源码仓库的 git remote 调整为当前 RepositoriesRegistry 中该包所属 scope 的仓库地址，未在其中的 remote 会被删除。'
+    i18n.syncingRemotes = '正在同步 git remote...'
+    i18n.checkingRemotes = '正在检查 git remote...'
+    i18n.syncRemotesNone = '没有找到可同步的包（需要是 git 仓库且所属 scope 已登记仓库）。'
+    i18n.syncRemotesAllInSync = '所有 git remote 均已一致。'
+    i18n.remoteInSync = '已一致'
+    i18n.syncRemotesDone = 'Git remote 同步完成'
+    i18n.syncRemotesSkipped = '已跳过'
+    i18n.remoteSkipNotGit = '不是 git 仓库'
+    i18n.remoteSkipNoRepo = '未登记仓库'
 }
 
 // ---------------------------------------------------------------------------
@@ -169,7 +210,7 @@ let remoteModule = {
             'partic2/CodeRunner/jsutils2'
         ) as typeof import('partic2/CodeRunner/jsutils2')
     }),
-    proxySettings: new Singleton(async () => {
+    pm2Registry: new Singleton(async () => {
         return await importRemoteModule(
             await (await getPersistentRegistered(ServerHostWorker1RpcName))!.ensureConnected(),
             'partic2/packageManager2/registry'
@@ -194,17 +235,6 @@ async function getRemoteFileSystem() {
 // ---------------------------------------------------------------------------
 // Shared helpers
 // ---------------------------------------------------------------------------
-async function runWithLog(title: string, fn: (registry: typeof import('partic2/packageManager/registry')) => any) {
-    const registry = await remoteModule.registry.get()
-    const jsutils2 = await remoteModule.jsutils2.get()
-    let logBuffer = await jsutils2.newEventBuffer<LogHandlerArg0>()
-    await openNewWindow(<SimpleLogViewer logSources={[logBuffer]} />, { title })
-    await Task.fork(function* () {
-        bindToRemoteRpcTask()
-        yield jsutils2.setTaskLocalLogBuffer(logBuffer)
-        yield fn(registry)
-    }).run()
-}
 
 export async function startWebuiForPackage(pkgName: string) {
     let registry = await remoteModule.registry.get()
@@ -258,6 +288,129 @@ const theme = {
     radiusSm: '6px',
     shadow: '0 1px 3px rgba(15,23,42,0.08), 0 1px 2px rgba(15,23,42,0.04)',
     shadowHover: '0 4px 12px rgba(15,23,42,0.12)',
+}
+
+// ---------------------------------------------------------------------------
+// Operation log
+// ---------------------------------------------------------------------------
+interface PackageLogEntry {
+    level: LogHandlerArg0['level']
+    label: string
+    message: string
+    time: number
+}
+
+//Keeps the whole session log client side, so the log window can be opened
+//at any time (even after an operation finished) without losing entries.
+class PackageLogStore {
+    entries: PackageLogEntry[] = []
+    version = 0
+    private listeners = new Set<() => void>()
+    addLevel(level: LogHandlerArg0['level'], label: string, message: string) {
+        this.entries.push({ level, label, message, time: Date.now() })
+        this.trim()
+        this.notify()
+    }
+    addEvent(event: LogHandlerArg0) {
+        this.addLevel(event.level, event.label, (event.msg ?? []).map(t => String(t)).join(' '))
+    }
+    separator(title: string) {
+        this.addLevel('info', '', '──────── ' + title + ' ────────')
+    }
+    clear() {
+        if (this.entries.length === 0) return
+        this.entries = []
+        this.notify()
+    }
+    subscribe(listener: () => void) {
+        this.listeners.add(listener)
+        return () => { this.listeners.delete(listener) }
+    }
+    private trim() {
+        if (this.entries.length > 3000) this.entries.splice(0, this.entries.length - 3000)
+    }
+    private notify() {
+        this.version++
+        for (let t1 of this.listeners) t1()
+    }
+}
+
+function logLevelColor(level: LogHandlerArg0['level']) {
+    switch (level) {
+        case 'error': return '#fca5a5'
+        case 'warning': return '#fcd34d'
+        case 'debug': return '#94a3b8'
+        default: return '#e2e8f0'
+    }
+}
+
+function describeRemoteSkipReason(reason: string) {
+    switch (reason) {
+        case 'not a git repository': return i18n.remoteSkipNotGit
+        case 'no repository registered': return i18n.remoteSkipNoRepo
+        default: return reason
+    }
+}
+
+class PackageLogWindow extends React.Component<{ store: PackageLogStore }, { version: number }> {
+    state = { version: 0 }
+    contentRef = new ReactRefEx<HTMLDivElement>()
+    private unsubscribe: (() => void) | null = null
+    private refreshTimer: any = null
+    componentDidMount() {
+        this.unsubscribe = this.props.store.subscribe(() => {
+            if (this.refreshTimer != null) return
+            this.refreshTimer = setTimeout(() => {
+                this.refreshTimer = null
+                this.setState({ version: this.props.store.version })
+            }, 100)
+        })
+        this.setState({ version: this.props.store.version })
+        this.scrollToEnd()
+    }
+    componentWillUnmount() {
+        this.unsubscribe?.()
+        this.unsubscribe = null
+        if (this.refreshTimer != null) {
+            clearTimeout(this.refreshTimer)
+            this.refreshTimer = null
+        }
+    }
+    componentDidUpdate() {
+        this.scrollToEnd()
+    }
+    private scrollToEnd() {
+        let el = this.contentRef.current
+        if (el != null) el.scrollTop = el.scrollHeight
+    }
+    render() {
+        let entries = this.props.store.entries
+        return <div className={css.flexColumn} style={{ height: '100%', minWidth: '420px', minHeight: '260px' }}>
+            <div ref={this.contentRef} style={{
+                flexGrow: 1, overflow: 'auto', background: '#0b1220', padding: '8px 10px',
+                fontFamily: 'Consolas, Menlo, monospace', fontSize: '12px', lineHeight: '1.5',
+            }}>
+                {entries.length === 0 ? (
+                    <div style={{ color: '#64748b' }}>{i18n.logEmpty}</div>
+                ) : entries.map((t1, idx) => (
+                    <div key={idx} style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-all', color: logLevelColor(t1.level) }}>
+                        <span style={{ color: '#64748b' }}>{new Date(t1.time).toLocaleTimeString()} </span>
+                        {t1.label !== '' && <span style={{ color: '#93c5fd' }}>[{t1.label}] </span>}
+                        {t1.message}
+                    </div>
+                ))}
+            </div>
+            <div className={css.flexRow} style={{
+                flexShrink: 0, alignItems: 'center', gap: '8px', padding: '6px 10px',
+                background: theme.cardBg, borderTop: '1px solid ' + theme.border,
+            }}>
+                <div style={{ flexGrow: 1, fontSize: '12px', color: theme.textMuted }}>
+                    {entries.length}
+                </div>
+                <button style={secondaryBtnStyle} onClick={() => this.props.store.clear()}>{i18n.clearLog}</button>
+            </div>
+        </div>
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -599,6 +752,7 @@ interface PackagePanelState {
     webuiOnly: boolean
     isMobile: boolean
     moreMenuOpen: boolean
+    toast: { message: string, kind: 'success' | 'error' } | null
 }
 
 interface ToolbarAction {
@@ -606,6 +760,8 @@ interface ToolbarAction {
     label: string
     run: () => void
     group: number
+    //Some actions (e.g. viewing the log) stay usable while an operation is running.
+    enabledWhileBusy?: boolean
 }
 
 class PackagePanel extends React.Component<{}, PackagePanelState> {
@@ -614,11 +770,16 @@ class PackagePanel extends React.Component<{}, PackagePanelState> {
     }
     rootRef = new ReactRefEx<HTMLDivElement>()
     private resizeObserver: ResizeObserver | null = null
+    private logStore = new PackageLogStore()
+    private logBuffer: any = null
+    private logCollectorTask: Task<any> | null = null
+    private logWindowHandle: NewWindowHandle | null = null
+    private toastTimer: any = null
     constructor(props: any, ctx: any) {
         super(props, ctx)
         this.setState({
             packageList: [], statusText: i18n.ready, statusKind: 'idle', filter: '', webuiOnly: true,
-            isMobile: window.innerWidth < 800, moreMenuOpen: false,
+            isMobile: window.innerWidth < 800, moreMenuOpen: false, toast: null,
         })
     }
     private updateMobileState(width: number) {
@@ -633,6 +794,86 @@ class PackagePanel extends React.Component<{}, PackagePanelState> {
     // ---- Actions ----------------------------------------------------------
     async setStatus(text: string, kind: PackagePanelState['statusKind'] = 'busy') {
         this.setState({ statusText: text, statusKind: kind })
+    }
+
+    // ---- Operation log & toast -------------------------------------------
+    private async ensureLogBuffer() {
+        if (this.logBuffer != null) return
+        const jsutils2 = await remoteModule.jsutils2.get()
+        this.logBuffer = await jsutils2.newEventBuffer<LogHandlerArg0>()
+        const buffer = this.logBuffer
+        const store = this.logStore
+        const consumerId = GenerateRandomString()
+        this.logCollectorTask = Task.fork(function* (this: PackagePanel) {
+            try {
+                while (true) {
+                    let logs: Array<{ event: LogHandlerArg0 }> = yield* Task.yieldWrap(buffer.take(consumerId)) as any
+                    for (let t1 of logs) store.addEvent(t1.event)
+                }
+            } catch (err) {
+                this.logCollectorTask = null
+            }
+        }.bind(this))
+        this.logCollectorTask.run()
+    }
+
+    //Runs a remote registry call while collecting its logs into the panel log store.
+    private async runOperation<T = void>(title: string, fn: (registry: typeof import('partic2/packageManager/registry')) => any): Promise<T> {
+        const registry = await remoteModule.registry.get()
+        const jsutils2 = await remoteModule.jsutils2.get()
+        await this.ensureLogBuffer()
+        this.logStore.separator(title)
+        return await Task.fork(function* (this: PackagePanel): Generator<any, T, any> {
+            bindToRemoteRpcTask()
+            yield jsutils2.setTaskLocalLogBuffer(this.logBuffer)
+            return yield fn(registry) as any
+        }.bind(this)).run() as T
+    }
+
+    async openLogWindow() {
+        if (this.logWindowHandle != null) {
+            await this.logWindowHandle.activate()
+            return
+        }
+        let handle = await openNewWindow(<PackageLogWindow store={this.logStore} />, {
+            title: i18n.logTitle, layoutHint: __name__ + '.operationLog'
+        })
+        this.logWindowHandle = handle
+        handle.waitClose().then(() => {
+            if (this.logWindowHandle === handle) this.logWindowHandle = null
+        })
+    }
+
+    showToast(message: string, kind: 'success' | 'error') {
+        if (this.toastTimer != null) {
+            clearTimeout(this.toastTimer)
+            this.toastTimer = null
+        }
+        this.setState({ toast: { message, kind } })
+        this.toastTimer = setTimeout(() => {
+            this.toastTimer = null
+            this.setState({ toast: null })
+        }, kind === 'error' ? 10000 : 3500)
+    }
+
+    hideToast() {
+        if (this.toastTimer != null) {
+            clearTimeout(this.toastTimer)
+            this.toastTimer = null
+        }
+        this.setState({ toast: null })
+    }
+
+    private reportFailure(err: any) {
+        let message = err?.message ?? String(err)
+        this.logStore.addLevel('error', 'error', message + (err?.remoteStack ?? ''))
+        this.setStatus(i18n.error + ': ' + message, 'error')
+        this.showToast(i18n.error + ': ' + message, 'error')
+    }
+
+    private reportDone(message: string) {
+        this.setStatus(i18n.ready, 'idle')
+        this.showToast(message, 'success')
     }
 
     async install() {
@@ -661,14 +902,12 @@ class PackagePanel extends React.Component<{}, PackagePanelState> {
         if (source === '') return
         this.setStatus(i18n.installing)
         try {
-            await runWithLog('INSTALL', (registry) => registry.installPackage!(source))
+            await this.runOperation('INSTALL', (registry) => registry.installPackage!(source))
             await this.refreshList()
+            this.reportDone(i18n.installDone + ': ' + source)
         } catch (err: any) {
             throwIfAbortError(err)
-            this.setStatus(i18n.error + ': ' + err.message, 'error')
-            alert('Failed: ' + err.message + err.remoteStack)
-        } finally {
-            if (this.state.statusKind !== 'error') this.setStatus(i18n.ready, 'idle')
+            this.reportFailure(err)
         }
     }
 
@@ -690,29 +929,24 @@ class PackagePanel extends React.Component<{}, PackagePanelState> {
         if ((await confirm(`${i18n.confirmUninstall} ${pkgName}?`)) !== 'ok') return
         this.setStatus(i18n.uninstalling)
         try {
-            let registry = await remoteModule.registry.get()
-            await registry.uninstallPackage!(pkgName)
+            await this.runOperation('UNINSTALL ' + pkgName, (registry) => registry.uninstallPackage!(pkgName))
             await this.refreshList()
+            this.reportDone(i18n.uninstallDone + ': ' + pkgName)
         } catch (err: any) {
             throwIfAbortError(err)
-            this.setStatus(i18n.error + ': ' + err.message, 'error')
-            alert('Failed: ' + err.message + err.remoteStack)
-        } finally {
-            if (this.state.statusKind !== 'error') this.setStatus(i18n.ready, 'idle')
+            this.reportFailure(err)
         }
     }
 
     async upgrade(pkgName: string) {
         this.setStatus(i18n.upgrading)
         try {
-            await runWithLog('UPGRADE ' + pkgName, (registry) => registry.upgradePackage!(pkgName))
+            await this.runOperation('UPGRADE ' + pkgName, (registry) => registry.upgradePackage!(pkgName))
             await this.refreshList()
+            this.reportDone(i18n.upgradeDone + ': ' + pkgName)
         } catch (err: any) {
             throwIfAbortError(err)
-            this.setStatus(i18n.error + ': ' + err.message, 'error')
-            alert('Failed: ' + err.message + err.remoteStack)
-        } finally {
-            if (this.state.statusKind !== 'error') this.setStatus(i18n.ready, 'idle')
+            this.reportFailure(err)
         }
     }
 
@@ -741,43 +975,130 @@ class PackagePanel extends React.Component<{}, PackagePanelState> {
         if ((await confirm(i18n.confirmUpgradeCore)) !== 'ok') return
         this.setStatus(i18n.upgradingCore)
         try {
-            await runWithLog('UPGRADE CORE', (registry) => registry.UpgradeCorePackages())
+            await this.runOperation('UPGRADE CORE', (registry) => registry.UpgradeCorePackages())
             await this.refreshList()
+            this.reportDone(i18n.upgradeCoreDone)
         } catch (err: any) {
             throwIfAbortError(err)
-            this.setStatus(i18n.error + ': ' + err.message, 'error')
-            alert('Failed: ' + err.message + err.remoteStack)
-        } finally {
-            if (this.state.statusKind !== 'error') this.setStatus(i18n.ready, 'idle')
+            this.reportFailure(err)
         }
     }
 
     async cleanPackageInstallCache() {
         this.setStatus(i18n.cleaning)
         try {
-            let registry = await remoteModule.registry.get()
-            await registry.cleanPackageInstallCache()
+            await this.runOperation('CLEAN CACHE', (registry) => registry.cleanPackageInstallCache())
+            this.reportDone(i18n.cleanDone)
         } catch (err: any) {
             throwIfAbortError(err)
-            this.setStatus(i18n.error + ': ' + err.message, 'error')
-            alert('Failed: ' + err.message + err.remoteStack)
-        } finally {
-            if (this.state.statusKind !== 'error') this.setStatus(i18n.ready, 'idle')
+            this.reportFailure(err)
         }
     }
 
     async updatePackageIndex() {
         this.setStatus(i18n.updating)
         try {
-            let registry = await remoteModule.registry.get()
-            await registry.updatePackagesDatabase()
+            await this.runOperation('UPDATE INDEX', (registry) => registry.updatePackagesDatabase())
             await this.refreshList()
+            this.reportDone(i18n.updateIndexDone)
         } catch (err: any) {
             throwIfAbortError(err)
-            this.setStatus(i18n.error + ': ' + err.message, 'error')
-            alert('Failed: ' + err.message + err.remoteStack)
-        } finally {
-            if (this.state.statusKind !== 'error') this.setStatus(i18n.ready, 'idle')
+            this.reportFailure(err)
+        }
+    }
+
+    async syncGitRemotes() {
+        let packages = this.state.packageList
+        if (packages.length === 0) {
+            await alert(i18n.noPackages, i18n.repositories)
+            return
+        }
+        this.setStatus(i18n.checkingRemotes)
+        let inspected: import('./registry').PackageGitRemoteInspectResult[]
+        try {
+            let pm2Registry = await remoteModule.pm2Registry.get()
+            inspected = await pm2Registry.inspectPackageGitRemotes(packages.map(t1 => t1.name))
+        } catch (err: any) {
+            throwIfAbortError(err)
+            this.reportFailure(err)
+            return
+        }
+        this.setStatus(i18n.ready, 'idle')
+        //Only git repositories with registered repositories can be synced.
+        let eligible = inspected.filter(t1 => t1.skipped == undefined)
+        //Packages that still need changes are listed first.
+        eligible.sort((a, b) => Number(a.inSync) - Number(b.inSync))
+        let skippedCount = inspected.length - eligible.length
+        if (eligible.length === 0) {
+            await alert(i18n.syncRemotesNone, i18n.syncRemotes)
+            return
+        }
+        if (eligible.every(t1 => t1.inSync)) {
+            this.showToast(i18n.syncRemotesAllInSync, 'success')
+            return
+        }
+        //Only packages that still need changes are selected by default.
+        let initialValue: Record<string, boolean> = {}
+        for (let t1 of eligible) initialValue[t1.packageName] = !t1.inSync
+        let result = await promptWithForm(<SimpleReactForm1>{(form1) => {
+            return <div className={css.flexColumn} style={{ padding: '8px', minWidth: '380px' }}>
+                <div style={{ fontSize: '12px', color: theme.textMuted, lineHeight: '1.5', marginBottom: '8px' }}>
+                    <div>{i18n.syncRemotesHint}</div>
+                    {skippedCount > 0 && <div>{skippedCount} {i18n.syncRemotesSkipped}</div>}
+                </div>
+                <div style={{
+                    overflow: 'auto', maxHeight: '50vh',
+                    border: '1px solid ' + theme.border, borderRadius: theme.radiusSm,
+                }}>
+                    {eligible.map(t1 => (
+                        <label style={{
+                            display: 'flex', alignItems: 'center', gap: '8px',
+                            padding: '6px 10px', cursor: 'pointer',
+                            borderBottom: '1px solid ' + theme.border,
+                        }}>
+                            <ValueCheckBox ref={form1.getRefForInput(t1.packageName)} />
+                            <span style={{ fontSize: '13px', wordBreak: 'break-all', flexGrow: 1 }}>{t1.packageName}</span>
+                            <span style={{
+                                fontSize: '11px', flexShrink: 0,
+                                color: t1.inSync ? theme.textFaint : theme.warning,
+                            }}>
+                                {t1.inSync ? i18n.remoteInSync
+                                    : '+' + t1.pendingAdd.length + ' / -' + t1.pendingRemove.length}
+                            </span>
+                        </label>
+                    ))}
+                </div>
+            </div>
+        }}</SimpleReactForm1>, { title: i18n.syncRemotes, initialValue })
+        if (result == null) return
+        let selected = eligible.map(t1 => t1.packageName).filter(t1 => result[t1] === true)
+        if (selected.length === 0) return
+        this.setStatus(i18n.syncingRemotes)
+        try {
+            let pm2Registry = await remoteModule.pm2Registry.get()
+            let summary = await this.runOperation<import('./registry').PackageGitRemoteSyncResult[]>(
+                'SYNC GIT REMOTES', () => pm2Registry.syncPackageGitRemotes(selected))
+            let addedCount = 0, removedCount = 0, skippedCount = 0
+            for (let t1 of summary) {
+                if (t1.skipped != undefined) {
+                    skippedCount++
+                    this.logStore.addLevel('warning', 'remotes',
+                        t1.packageName + ': ' + i18n.syncRemotesSkipped + ' (' + describeRemoteSkipReason(t1.skipped) + ')')
+                } else {
+                    addedCount += t1.added.length
+                    removedCount += t1.removed.length
+                    let detail = '+' + t1.added.length + ' / -' + t1.removed.length
+                    if (t1.added.length > 0) detail += ' +[' + t1.added.map(t2 => t2.remote).join(', ') + ']'
+                    if (t1.removed.length > 0) detail += ' -[' + t1.removed.map(t2 => t2.remote).join(', ') + ']'
+                    this.logStore.addLevel('info', 'remotes', t1.packageName + ': ' + detail)
+                }
+            }
+            let message = i18n.syncRemotesDone + ': +' + addedCount + ' / -' + removedCount
+            if (skippedCount > 0) message += '  ·  ' + i18n.syncRemotesSkipped + ' ' + skippedCount
+            this.reportDone(message)
+        } catch (err: any) {
+            throwIfAbortError(err)
+            this.reportFailure(err)
         }
     }
 
@@ -921,6 +1242,16 @@ import2env('partic2/packageManager/registry');`,
         this.resizeObserver?.disconnect()
         this.resizeObserver = null
         window.removeEventListener('resize', this.onWindowResize)
+        if (this.toastTimer != null) {
+            clearTimeout(this.toastTimer)
+            this.toastTimer = null
+        }
+        if (this.logCollectorTask != null) {
+            this.logCollectorTask.abort()
+            this.logCollectorTask = null
+        }
+        this.logWindowHandle?.close()
+        this.logWindowHandle = null
     }
 
     filteredPackages(): PxseedConfig[] {
@@ -944,7 +1275,7 @@ import2env('partic2/packageManager/registry');`,
     }
     async showProxySettings() {
         try {
-            let proxySettings = await remoteModule.proxySettings.get()
+            let proxySettings = await remoteModule.pm2Registry.get()
             let current = await proxySettings.getHttpProxyConfig()
             let result = await promptWithForm(<SimpleReactForm1>{(form1) => {
                 let read = () => ({
@@ -1059,6 +1390,8 @@ import2env('partic2/packageManager/registry');`,
             { icon: 'zap.svg', label: i18n.upgradeCorePackages, run: () => this.upgradeCorePackages(), group: 2 },
             { icon: 'database.svg', label: i18n.updatePackageIndex, run: () => this.updatePackageIndex(), group: 2 },
             { icon: 'trash.svg', label: i18n.cleanPackageInstallCache, run: () => this.cleanPackageInstallCache(), group: 2 },
+            { icon: 'git-branch.svg', label: i18n.repositories, run: () => this.syncGitRemotes(), group: 2 },
+            { icon: 'terminal.svg', label: i18n.viewLog, run: () => this.openLogWindow(), group: 3, enabledWhileBusy: true },
             { icon: 'folder.svg', label: i18n.fileManager, run: () => this.openFileManager(), group: 3 },
             { icon: 'globe.svg', label: i18n.proxySettings, run: () => this.showProxySettings(), group: 3 },
             { icon: 'book-open.svg', label: i18n.openNotebook, run: () => this.openNotebook(), group: 3 },
@@ -1076,7 +1409,8 @@ import2env('partic2/packageManager/registry');`,
                     : <span key={'sep' + idx} style={{ width: '1px', height: '20px', background: theme.border, margin: '0 4px' }} />)
             }
             out.push(
-                <button key={t1.label} onClick={t1.run} style={ghostBtnStyle} disabled={busy} title={t1.label}>
+                <button key={t1.label} onClick={t1.run} style={ghostBtnStyle}
+                    disabled={busy && !t1.enabledWhileBusy} title={t1.label}>
                     <img src={getIconUrl(t1.icon)} style={btnIcon} />{t1.label}
                 </button>
             )
@@ -1096,7 +1430,7 @@ import2env('partic2/packageManager/registry');`,
                     padding: '4px', minWidth: '170px', display: 'flex', flexDirection: 'column',
                 }}>
                     {items.map(t1 => (
-                        <button key={t1.label} disabled={busy}
+                        <button key={t1.label} disabled={busy && !t1.enabledWhileBusy}
                             onClick={() => { this.setState({ moreMenuOpen: false }); t1.run() }}
                             style={{
                                 display: 'flex', alignItems: 'center', gap: '8px',
@@ -1119,6 +1453,7 @@ import2env('partic2/packageManager/registry');`,
             <div ref={this.rootRef} className={css.flexColumn} style={{
                 height: '100%', background: theme.pageBg, color: theme.text,
                 fontFamily: 'system-ui, -apple-system, Segoe UI, Arial, sans-serif',
+                position: 'relative',
             }}>
                 {/* Header */}
                 {mobile ? (
@@ -1255,6 +1590,37 @@ import2env('partic2/packageManager/registry');`,
                         </div>
                     )}
                 </div>
+
+                {/* Operation result toast */}
+                {this.state.toast != null && (
+                    <div className={css.flexRow} style={{
+                        position: 'absolute', left: '50%', bottom: mobile ? '34px' : '42px',
+                        transform: 'translateX(-50%)', zIndex: 1500,
+                        maxWidth: 'calc(100% - 24px)', minWidth: '200px', boxSizing: 'border-box',
+                        alignItems: 'flex-start', gap: '8px', padding: '10px 12px',
+                        background: theme.cardBg, borderRadius: theme.radius,
+                        border: '1px solid ' + (this.state.toast.kind === 'error' ? theme.danger : theme.success),
+                        borderLeft: '4px solid ' + (this.state.toast.kind === 'error' ? theme.danger : theme.success),
+                        boxShadow: theme.shadowHover,
+                    }}>
+                        <img src={getIconUrl(this.state.toast.kind === 'error' ? 'alert-circle.svg' : 'check-circle.svg')}
+                            style={{ width: '18px', height: '18px', flexShrink: 0, marginTop: '1px' }} />
+                        <div style={{
+                            flexGrow: 1, minWidth: 0, fontSize: '13px', lineHeight: '1.4',
+                            wordBreak: 'break-word',
+                            color: this.state.toast.kind === 'error' ? theme.danger : theme.text,
+                        }}>{this.state.toast.message}</div>
+                        {this.state.toast.kind === 'error' && (
+                            <a href="javascript:;" onClick={() => { this.hideToast(); this.openLogWindow() }}
+                                style={{ flexShrink: 0, fontSize: '12px', color: theme.primary, fontWeight: 600 }}>
+                                {i18n.viewLog}
+                            </a>
+                        )}
+                        <img src={getIconUrl('x.svg')}
+                            style={{ width: '14px', height: '14px', flexShrink: 0, cursor: 'pointer', opacity: 0.5, marginTop: '2px' }}
+                            onClick={() => this.hideToast()} />
+                    </div>
+                )}
             </div>
         )
     }
@@ -1366,7 +1732,7 @@ export async function main(cmd: string) {
             }
         }
         //Load the worker module that replaces git's default http client with the configured proxy.
-        remoteModule.proxySettings.get().then(mod => mod.installGitHttpClient()).catch(() => { })
+        remoteModule.pm2Registry.get().then(mod => mod.installGitHttpClient()).catch(() => { })
         openNewWindow(<PackagePanel />, { title: i18n.packageManager, layoutHint: __name__ + '.PackagePanel', windowOptions: { closeIcon: null } })
         enableFloatTaskListView()
         for (let t1 of await webuiStartupExecuteFunction.iter()) {

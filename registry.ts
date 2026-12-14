@@ -2,6 +2,7 @@ import { ArrayBufferConcat, assert, requirejs } from 'partic2/jsutils1/base'
 import { GetPersistentConfig, getWWWRoot, SavePersistentConfig } from 'partic2/jsutils1/webutils'
 import { ExtendStreamReader } from 'partic2/CodeRunner/jsutils2'
 import { defaultGitClient } from 'partic2/packageManager/pkgfetcher'
+import { getNodeCompatApi } from 'pxseedBuildScript/util'
 
 let __name__ = requirejs.getLocalRequireModule(require)
 
@@ -144,4 +145,171 @@ export async function testHttpProxy(proxy?: GitHttpProxyConfig, targetHost = 'ww
         await tunnel[0].cancel()
         await tunnel[1].close()
     } catch (err) { }
+}
+
+// ---------------------------------------------------------------------------
+// Git remote sync
+// ---------------------------------------------------------------------------
+export interface GitRemoteEntry {
+    remote: string
+    url: string
+}
+
+export interface PackageGitRemoteSyncResult {
+    packageName: string
+    dir: string
+    //Reason why the package has been skipped, undefined means the sync has been applied.
+    skipped?: string
+    added: GitRemoteEntry[]
+    removed: GitRemoteEntry[]
+    unchanged: GitRemoteEntry[]
+}
+
+export interface PackageGitRemoteInspectResult {
+    packageName: string
+    dir: string
+    //Reason why the package can not be synced, undefined means it can be synced.
+    skipped?: string
+    current: GitRemoteEntry[]
+    desired: string[]
+    pendingAdd: GitRemoteEntry[]
+    pendingRemove: GitRemoteEntry[]
+    inSync: boolean
+}
+
+function expandRepoUrlTemplate(template: string, pkgFullName: string): string | null {
+    let parts = pkgFullName.split('/')
+    let scope = parts[0] ?? ''
+    let subname = parts[1] ?? ''
+    try {
+        return new Function('fullname', 'subname', 'scope', 'return `' + template + '`')(pkgFullName, subname, scope) as string
+    } catch (err) {
+        return null
+    }
+}
+
+async function getSourceDirOfPackage(pkgName: string) {
+    const { path, wwwroot } = await getNodeCompatApi()
+    return path.join(wwwroot, '..', 'source', ...pkgName.split('/'))
+}
+
+//Repository urls registered for the package scope in the current RepositoriesRegistry.
+async function getPackageRepositoryUrls(pkgName: string) {
+    let { RepositoriesRegistry } = await import('partic2/packageManager/registry')
+    let scope = pkgName.split('/')[0]
+    let templates = await RepositoriesRegistry.getScopeRepo(scope)
+    if (templates == null) return []
+    let urls = templates.map(t1 => expandRepoUrlTemplate(t1, pkgName)).filter((t1): t1 is string => t1 != null)
+    return Array.from(new Set(urls.filter(t1 => t1 !== '')))
+}
+
+function remoteNameForUrl(url: string, usedNames: Set<string>) {
+    let base = 'repo'
+    try {
+        let host = new URL(url).hostname
+        let labels = host.split('.').filter(t1 => t1 !== '' && t1 !== 'www')
+        if (labels.length > 0) base = labels[0]
+    } catch (err) { }
+    let name = base
+    let idx = 2
+    while (usedNames.has(name)) {
+        name = base + idx
+        idx++
+    }
+    return name
+}
+
+async function inspectOnePackageGitRemotes(pkgName: string): Promise<PackageGitRemoteInspectResult> {
+    const { fs, path } = await getNodeCompatApi()
+    let dir = await getSourceDirOfPackage(pkgName)
+    let result: PackageGitRemoteInspectResult = {
+        packageName: pkgName, dir, current: [], desired: [],
+        pendingAdd: [], pendingRemove: [], inSync: true,
+    }
+    try {
+        await fs.access(path.join(dir, '.git'))
+    } catch (err) {
+        result.skipped = 'not a git repository'
+        return result
+    }
+    let repoUrls = await getPackageRepositoryUrls(pkgName)
+    if (repoUrls.length === 0) {
+        result.skipped = 'no repository registered'
+        return result
+    }
+    let git = await import('partic2/packageManager/prebuilt/isomorphic-git')
+    let client = await defaultGitClient.get()
+    let remotes: GitRemoteEntry[] = await git.listRemotes({ ...client, dir })
+    let desiredUrls = new Set(repoUrls)
+    result.current = remotes
+    result.desired = repoUrls
+    //Strict alignment: remotes not registered are removed.
+    result.pendingRemove = remotes.filter(t1 => !desiredUrls.has(t1.url))
+    let remain = remotes.filter(t1 => desiredUrls.has(t1.url))
+    let existingUrls = new Set(remain.map(t1 => t1.url))
+    let usedNames = new Set(remain.map(t1 => t1.remote))
+    for (let url of repoUrls) {
+        if (existingUrls.has(url)) continue
+        let remote = remoteNameForUrl(url, usedNames)
+        usedNames.add(remote)
+        existingUrls.add(url)
+        result.pendingAdd.push({ remote, url })
+    }
+    result.inSync = result.pendingAdd.length === 0 && result.pendingRemove.length === 0
+    return result
+}
+
+//Read only inspection, used by the ui to show which packages need a sync.
+export async function inspectPackageGitRemotes(pkgNames: string[]): Promise<PackageGitRemoteInspectResult[]> {
+    let results: PackageGitRemoteInspectResult[] = []
+    for (let pkgName of pkgNames) {
+        try {
+            results.push(await inspectOnePackageGitRemotes(pkgName))
+        } catch (err: any) {
+            results.push({
+                packageName: pkgName, dir: '', skipped: err?.message ?? String(err),
+                current: [], desired: [], pendingAdd: [], pendingRemove: [], inSync: true
+            })
+        }
+    }
+    return results
+}
+
+async function syncOnePackageGitRemotes(pkgName: string): Promise<PackageGitRemoteSyncResult> {
+    let inspected = await inspectOnePackageGitRemotes(pkgName)
+    let result: PackageGitRemoteSyncResult = {
+        packageName: pkgName, dir: inspected.dir, skipped: inspected.skipped,
+        added: [], removed: [], unchanged: [],
+    }
+    if (inspected.skipped != undefined) return result
+    let git = await import('partic2/packageManager/prebuilt/isomorphic-git')
+    let client = await defaultGitClient.get()
+    for (let t1 of inspected.pendingRemove) {
+        await git.deleteRemote({ ...client, dir: inspected.dir, remote: t1.remote })
+        result.removed.push(t1)
+    }
+    for (let t1 of inspected.pendingAdd) {
+        await git.addRemote({ ...client, dir: inspected.dir, remote: t1.remote, url: t1.url })
+        result.added.push(t1)
+    }
+    let removedNames = new Set(inspected.pendingRemove.map(t1 => t1.remote))
+    result.unchanged = inspected.current.filter(t1 => !removedNames.has(t1.remote))
+    return result
+}
+
+//Align the git remotes of each package git repository with the repositories
+//registered in the current RepositoriesRegistry for the package scope.
+export async function syncPackageGitRemotes(pkgNames: string[]): Promise<PackageGitRemoteSyncResult[]> {
+    let results: PackageGitRemoteSyncResult[] = []
+    for (let pkgName of pkgNames) {
+        try {
+            results.push(await syncOnePackageGitRemotes(pkgName))
+        } catch (err: any) {
+            results.push({
+                packageName: pkgName, dir: '', skipped: err?.message ?? String(err),
+                added: [], removed: [], unchanged: []
+            })
+        }
+    }
+    return results
 }
