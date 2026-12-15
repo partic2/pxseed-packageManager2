@@ -13,6 +13,19 @@ export interface GitHttpProxyConfig {
     password?: string
 }
 
+export interface GitWebSocketProxyConfig {
+    enabled: boolean
+    url: string
+    key?: string
+}
+
+export type GitProxyType = 'http' | 'websocket'
+
+export async function getProxyType(): Promise<GitProxyType> {
+    let cfg = await GetPersistentConfig(__name__)
+    return cfg.proxyType === 'websocket' ? 'websocket' : 'http'
+}
+
 export async function getHttpProxyConfig(): Promise<GitHttpProxyConfig> {
     let cfg = await GetPersistentConfig(__name__)
     let proxy = cfg.httpProxy ?? {}
@@ -21,7 +34,26 @@ export async function getHttpProxyConfig(): Promise<GitHttpProxyConfig> {
 
 export async function setHttpProxyConfig(proxy: GitHttpProxyConfig) {
     let cfg = await GetPersistentConfig(__name__)
+    cfg.proxyType = 'http'
     cfg.httpProxy = { enabled: proxy.enabled === true, url: proxy.url ?? '', username: proxy.username, password: proxy.password }
+    //The saved proxy type is the only active one, disable the other.
+    cfg.wsProxy = { ...(cfg.wsProxy ?? {}), enabled: false }
+    await SavePersistentConfig(__name__, cfg)
+    await applyProxyToDefaultClient()
+}
+
+export async function getWebSocketProxyConfig(): Promise<GitWebSocketProxyConfig> {
+    let cfg = await GetPersistentConfig(__name__)
+    let proxy = cfg.wsProxy ?? {}
+    return { enabled: proxy.enabled === true, url: proxy.url ?? '', key: proxy.key }
+}
+
+export async function setWebSocketProxyConfig(proxy: GitWebSocketProxyConfig) {
+    let cfg = await GetPersistentConfig(__name__)
+    cfg.proxyType = 'websocket'
+    cfg.wsProxy = { enabled: proxy.enabled === true, url: proxy.url ?? '', key: proxy.key }
+    //The saved proxy type is the only active one, disable the other.
+    cfg.httpProxy = { ...(cfg.httpProxy ?? {}), enabled: false }
     await SavePersistentConfig(__name__, cfg)
     await applyProxyToDefaultClient()
 }
@@ -42,10 +74,23 @@ async function createHttpProxyClient(proxy: GitHttpProxyConfig) {
     return proxyClient
 }
 
+async function createWebSocketProxyClient(proxy: GitWebSocketProxyConfig) {
+    let { WebSocketProxyClient } = await import('partic2/proxyTool1/wsproxy')
+    let proxyUrl = new URL(/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(proxy.url) ? proxy.url : 'ws://' + proxy.url)
+    assert(proxyUrl.protocol === 'ws:' || proxyUrl.protocol === 'wss:', 'Only ws:// or wss:// proxy is supported.')
+    let key = proxy.key?.trim()
+    let proxyClient = new WebSocketProxyClient(key === '' || key == undefined ? undefined : key)
+    await proxyClient.setServer(proxyUrl.toString())
+    return proxyClient
+}
+
+interface ProxyTunnelClient {
+    connect(target: { host?: string, port?: number }): Promise<[ReadableStream<Uint8Array>, WritableStream<Uint8Array>]>
+}
+
 //Adapted to the same request contract as the default client in pkgfetcher.
-async function createProxiedHttp(proxy: GitHttpProxyConfig) {
+async function createProxiedHttp(proxyClient: ProxyTunnelClient) {
     let { HttpClient } = await import('partic2/tjshelper/httpprot')
-    let proxyClient = await createHttpProxyClient(proxy)
     let client = new HttpClient()
     client.setConnector(async (url: URL) => {
         let isSsl = url.protocol === 'https:' || url.protocol === 'wss:'
@@ -122,12 +167,19 @@ async function applyProxyToDefaultClient() {
     if (getWWWRoot().startsWith('http')) return
     let client: any = await defaultGitClient.get()
     if (originalHttp == null) originalHttp = client.http
-    let proxy = await getHttpProxyConfig()
-    if (!proxy.enabled || proxy.url.trim() === '') {
+    let httpProxy = await getHttpProxyConfig()
+    let wsProxy = await getWebSocketProxyConfig()
+    let proxyClient: ProxyTunnelClient | null = null
+    if (wsProxy.enabled && wsProxy.url.trim() !== '') {
+        proxyClient = await createWebSocketProxyClient(wsProxy)
+    } else if (httpProxy.enabled && httpProxy.url.trim() !== '') {
+        proxyClient = await createHttpProxyClient(httpProxy)
+    }
+    if (proxyClient == null) {
         client.http = originalHttp
         return
     }
-    client.http = await createProxiedHttp(proxy)
+    client.http = await createProxiedHttp(proxyClient)
 }
 
 //Ensure this module(and the patched client above) is loaded in the current context.
@@ -140,6 +192,18 @@ export async function testHttpProxy(proxy?: GitHttpProxyConfig, targetHost = 'ww
     proxy = proxy ?? await getHttpProxyConfig()
     assert(proxy.enabled && proxy.url.trim() !== '', 'HTTP proxy is not enabled.')
     let proxyClient = await createHttpProxyClient(proxy)
+    let tunnel = await proxyClient.connect({ host: targetHost, port: targetPort })
+    try {
+        await tunnel[0].cancel()
+        await tunnel[1].close()
+    } catch (err) { }
+}
+
+//Check that a websocket proxy can tunnel to the target.
+export async function testWebSocketProxy(proxy?: GitWebSocketProxyConfig, targetHost = 'www.gitee.com', targetPort = 443) {
+    proxy = proxy ?? await getWebSocketProxyConfig()
+    assert(proxy.enabled && proxy.url.trim() !== '', 'WebSocket proxy is not enabled.')
+    let proxyClient = await createWebSocketProxyClient(proxy)
     let tunnel = await proxyClient.connect({ host: targetHost, port: targetPort })
     try {
         await tunnel[0].cancel()
@@ -308,6 +372,90 @@ export async function syncPackageGitRemotes(pkgNames: string[]): Promise<Package
             results.push({
                 packageName: pkgName, dir: '', skipped: err?.message ?? String(err),
                 added: [], removed: [], unchanged: []
+            })
+        }
+    }
+    return results
+}
+
+// ---------------------------------------------------------------------------
+// Git status
+// ---------------------------------------------------------------------------
+export interface GitStatusFileEntry {
+    path: string
+    //Porcelain style two letter code, e.g. 'M ', ' M', 'A ', 'D ', '??'.
+    code: string
+}
+
+export interface PackageGitStatusResult {
+    packageName: string
+    dir: string
+    //Reason why the package has been skipped, undefined means status has been read.
+    skipped?: string
+    branch?: string
+    changes: GitStatusFileEntry[]
+}
+
+//Convert a statusMatrix row into a porcelain style two letter code.
+//head/workdir/stage: 0 absent, 1 identical, 2 different, 3 (stage) different from both.
+function gitStatusRowCode(head: number, workdir: number, stage: number): string | null {
+    if (head === 1 && workdir === 1 && stage === 1) return null
+    //New file which is not tracked yet.
+    if (head === 0 && workdir === 2 && stage === 0) return '??'
+    let x = ' '
+    if (head === 0) {
+        if (stage !== 0) x = 'A'
+    } else if (stage === 0) {
+        x = 'D'
+    } else if (stage !== 1) {
+        x = 'M'
+    }
+    let y = ' '
+    if (workdir === 2) y = 'M'
+    else if (workdir === 0) y = 'D'
+    if (x === ' ' && y === ' ') return null
+    //Deleted from both the index and the workdir.
+    if (x === 'D' && y === 'D') return 'D '
+    if (x === ' ' && head === 0) return '??'
+    return x + y
+}
+
+async function inspectOnePackageGitStatus(pkgName: string): Promise<PackageGitStatusResult> {
+    const { fs, path } = await getNodeCompatApi()
+    let dir = await getSourceDirOfPackage(pkgName)
+    let result: PackageGitStatusResult = { packageName: pkgName, dir, changes: [] }
+    try {
+        await fs.access(path.join(dir, '.git'))
+    } catch (err) {
+        result.skipped = 'not a git repository'
+        return result
+    }
+    let git = await import('partic2/packageManager/prebuilt/isomorphic-git')
+    let client = await defaultGitClient.get()
+    try {
+        let branch = await git.currentBranch({ ...client, dir, fullname: false })
+        if (typeof branch === 'string') result.branch = branch
+    } catch (err) { }
+    let matrix: any[] = await git.statusMatrix({ ...client, dir })
+    let changes: GitStatusFileEntry[] = []
+    for (let row of matrix) {
+        let code = gitStatusRowCode(Number(row[1]), Number(row[2]), Number(row[3]))
+        if (code != null) changes.push({ path: String(row[0]), code })
+    }
+    changes.sort((a, b) => a.path < b.path ? -1 : (a.path > b.path ? 1 : 0))
+    result.changes = changes
+    return result
+}
+
+//Read only git status of each package source repository.
+export async function inspectPackageGitStatus(pkgNames: string[]): Promise<PackageGitStatusResult[]> {
+    let results: PackageGitStatusResult[] = []
+    for (let pkgName of pkgNames) {
+        try {
+            results.push(await inspectOnePackageGitStatus(pkgName))
+        } catch (err: any) {
+            results.push({
+                packageName: pkgName, dir: '', skipped: err?.message ?? String(err), changes: []
             })
         }
     }

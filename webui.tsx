@@ -1,5 +1,5 @@
 import * as React from 'preact'
-import { ReactRefEx, css } from 'partic2/pComponentUi/domui'
+import { ReactRefEx, css, JsxClassComponent } from 'partic2/pComponentUi/domui'
 import { bindToRemoteRpcTask, easyCallRemoteJsonFunction, getPersistentRegistered, importRemoteModule, ServerHostWorker1Rpc, ServerHostWorker1RpcName } from 'partic2/pxprpcClient/registry'
 import { GenerateRandomString, LogHandlerArg0, Task, assert, requirejs, throwIfAbortError } from 'partic2/jsutils1/base'
 import { GetPersistentConfig, getResourceManager, path, RequestDownload, SavePersistentConfig, selectFile, useDeviceWidth } from 'partic2/jsutils1/webutils'
@@ -77,11 +77,13 @@ let i18n = {
     noWindows: 'No open windows',
     scanQr: 'Scan QR',
     more: 'More',
-    proxySettings: 'HTTP Proxy',
-    proxyEnable: 'Enable HTTP proxy',
+    proxySettings: 'Proxy',
+    proxyEnable: 'Enable proxy',
+    proxyType: 'Proxy type',
     proxyUrl: 'Proxy URL',
     proxyUsername: 'Username (optional)',
     proxyPassword: 'Password (optional)',
+    proxyKey: 'Key (optional)',
     testProxy: 'Test',
     proxyTestOk: 'Proxy connection OK.',
     proxySaved: 'Saved.',
@@ -107,7 +109,17 @@ let i18n = {
     syncRemotesDone: 'Git remotes synced',
     syncRemotesSkipped: 'skipped',
     remoteSkipNotGit: 'not a git repository',
-    remoteSkipNoRepo: 'no repository registered'
+    remoteSkipNoRepo: 'no repository registered',
+    gitStatus: 'Preview Changes',
+    gitStatusTitle: 'Git Status',
+    gitStatusLoading: 'Reading git status...',
+    gitStatusChanged: 'repositories changed',
+    gitStatusClean: 'No changes',
+    gitStatusSkippedLabel: 'skipped',
+    gitStatusNoRepos: 'No package repository found.',
+    gitStatusFiles: 'files',
+    gitStatusRefresh: 'Refresh',
+    gitLegend: 'M modified · A added · D deleted · ?? untracked'
 }
 
 if (language.get().split('-').includes('zh')) {
@@ -161,11 +173,13 @@ if (language.get().split('-').includes('zh')) {
     i18n.noWindows = '暂无打开的窗口'
     i18n.scanQr = '扫描二维码'
     i18n.more = '更多'
-    i18n.proxySettings = 'HTTP 代理'
-    i18n.proxyEnable = '启用 HTTP 代理'
+    i18n.proxySettings = '代理'
+    i18n.proxyEnable = '启用代理'
+    i18n.proxyType = '代理类型'
     i18n.proxyUrl = '代理地址'
     i18n.proxyUsername = '用户名（可选）'
     i18n.proxyPassword = '密码（可选）'
+    i18n.proxyKey = '密钥（可选）'
     i18n.testProxy = '测试'
     i18n.proxyTestOk = '代理连接正常。'
     i18n.proxySaved = '已保存。'
@@ -192,6 +206,16 @@ if (language.get().split('-').includes('zh')) {
     i18n.syncRemotesSkipped = '已跳过'
     i18n.remoteSkipNotGit = '不是 git 仓库'
     i18n.remoteSkipNoRepo = '未登记仓库'
+    i18n.gitStatus = '查看修改'
+    i18n.gitStatusTitle = 'Git 状态'
+    i18n.gitStatusLoading = '正在读取 git 状态...'
+    i18n.gitStatusChanged = '个仓库有修改'
+    i18n.gitStatusClean = '无修改'
+    i18n.gitStatusSkippedLabel = '已跳过'
+    i18n.gitStatusNoRepos = '没有找到包仓库。'
+    i18n.gitStatusFiles = '个文件'
+    i18n.gitStatusRefresh = '刷新'
+    i18n.gitLegend = 'M 修改 · A 新增 · D 删除 · ?? 未跟踪'
 }
 
 // ---------------------------------------------------------------------------
@@ -409,6 +433,156 @@ class PackageLogWindow extends React.Component<{ store: PackageLogStore }, { ver
                 </div>
                 <button style={secondaryBtnStyle} onClick={() => this.props.store.clear()}>{i18n.clearLog}</button>
             </div>
+        </div>
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Git status preview
+// ---------------------------------------------------------------------------
+type GitStatusResult = import('./registry').PackageGitStatusResult
+
+function gitStatusColor(code: string) {
+    if (code === '??') return theme.textMuted
+    if (code.includes('D')) return theme.danger
+    if (code.includes('A')) return theme.success
+    if (code.includes('M')) return theme.warning
+    return theme.text
+}
+
+//Read only preview of the git status of every package source repository.
+class GitStatusWindow extends JsxClassComponent<{ getPackageNames: () => string[] }> {
+    loading = true
+    error: string | null = null
+    results: GitStatusResult[] = []
+    expanded: Record<string, boolean> = {}
+    private reloadToken = 0
+    componentDidMount() {
+        this.reload()
+    }
+    async reload() {
+        let token = ++this.reloadToken
+        this.loading = true
+        this.error = null
+        this.setState({})
+        try {
+            let pm2Registry = await remoteModule.pm2Registry.get()
+            let results = await pm2Registry.inspectPackageGitStatus(this.props.getPackageNames())
+            if (token !== this.reloadToken) return
+            //非 git 仓库不参与 git 状态预览
+            results = results.filter(t1 => t1.skipped !== 'not a git repository')
+            results.sort((a, b) => Number(b.changes.length > 0) - Number(a.changes.length > 0))
+            this.results = results
+            this.loading = false
+            this.setState({})
+        } catch (err: any) {
+            if (token !== this.reloadToken) return
+            this.loading = false
+            this.error = err?.message ?? String(err)
+            this.setState({})
+        }
+    }
+    private renderRepo(repo: GitStatusResult) {
+        let expanded = this.expanded[repo.packageName] === true
+        let hasChanges = repo.changes.length > 0
+        return <div key={repo.packageName} style={{
+            marginBottom: '6px', border: '1px solid ' + theme.border,
+            borderRadius: theme.radiusSm, background: theme.cardBg, overflow: 'hidden',
+        }}>
+            <div className={css.flexRow} style={{
+                alignItems: 'center', gap: '8px', padding: '7px 10px',
+                cursor: hasChanges ? 'pointer' : 'default',
+            }} onClick={() => {
+                if (!hasChanges) return
+                this.expanded[repo.packageName] = !expanded
+                this.setState({})
+            }}>
+                <img src={getIconUrl(repo.skipped != undefined ? 'x.svg' : (hasChanges ? 'git-commit.svg' : 'check.svg'))}
+                    style={{ width: '14px', height: '14px', flexShrink: 0, opacity: 0.7 }} />
+                <div style={{ flexGrow: 1, minWidth: 0 }}>
+                    <div style={{
+                        fontSize: '13px', fontWeight: 600, overflow: 'hidden',
+                        textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+                    }}>{repo.packageName}</div>
+                    <div style={{
+                        fontSize: '11px', color: theme.textFaint, overflow: 'hidden',
+                        textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+                    }}>{repo.dir}</div>
+                </div>
+                {repo.branch != undefined && (
+                    <span style={{
+                        fontSize: '11px', flexShrink: 0, padding: '1px 6px',
+                        background: theme.primarySoft, color: theme.primary,
+                        borderRadius: '10px', maxWidth: '140px', overflow: 'hidden',
+                        textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+                    }}>{repo.branch}</span>
+                )}
+                <span style={{
+                    fontSize: '11px', flexShrink: 0,
+                    color: repo.skipped != undefined ? theme.textFaint
+                        : (hasChanges ? theme.warning : theme.success),
+                }}>
+                    {repo.skipped != undefined ? describeRemoteSkipReason(repo.skipped)
+                        : (hasChanges ? repo.changes.length + ' ' + i18n.gitStatusFiles : i18n.gitStatusClean)}
+                </span>
+                {hasChanges && (
+                    <img src={getIconUrl(expanded ? 'chevron-down.svg' : 'chevron-right.svg')}
+                        style={{ width: '14px', height: '14px', flexShrink: 0, opacity: 0.6 }} />
+                )}
+            </div>
+            {expanded && hasChanges && (
+                <div style={{
+                    borderTop: '1px solid ' + theme.border, background: theme.hoverBg,
+                    maxHeight: '320px', overflow: 'auto',
+                }}>
+                    {repo.changes.map(t1 => (
+                        <div key={t1.path} className={css.flexRow} style={{
+                            gap: '8px', padding: '2px 10px', fontSize: '12px',
+                        }}>
+                            <span style={{
+                                width: '24px', flexShrink: 0, color: gitStatusColor(t1.code),
+                                fontFamily: 'Consolas, Menlo, monospace', fontWeight: 600,
+                            }}>{t1.code}</span>
+                            <span style={{ wordBreak: 'break-all' }}>{t1.path}</span>
+                        </div>
+                    ))}
+                </div>
+            )}
+        </div>
+    }
+    jsx() {
+        let total = this.results.length
+        let changed = this.results.filter(t1 => t1.skipped == undefined && t1.changes.length > 0).length
+        let skipped = this.results.filter(t1 => t1.skipped != undefined).length
+        return <div className={css.flexColumn} style={{
+            height: '100%', minWidth: '460px', minHeight: '300px', background: theme.pageBg,
+        }}>
+            <div className={css.flexRow} style={{
+                flexShrink: 0, alignItems: 'center', gap: '8px', padding: '8px 10px',
+                background: theme.cardBg, borderBottom: '1px solid ' + theme.border,
+            }}>
+                <div style={{ fontSize: '13px', fontWeight: 600 }}>{i18n.gitStatusTitle}</div>
+                <div style={{ fontSize: '12px', color: theme.textMuted, flexGrow: 1 }}>
+                    {changed} {i18n.gitStatusChanged}
+                    {skipped > 0 ? ' · ' + skipped + ' ' + i18n.gitStatusSkippedLabel : ''}
+                </div>
+                <button style={secondaryBtnStyle} onClick={() => this.reload()} disabled={this.loading}>
+                    {i18n.gitStatusRefresh}
+                </button>
+            </div>
+            <div style={{ flexGrow: 1, overflow: 'auto', padding: '8px' }}>
+                {this.loading ? (
+                    <div style={{ fontSize: '12px', color: theme.textMuted }}>{i18n.gitStatusLoading}</div>
+                ) : this.error != null ? (
+                    <div style={{ fontSize: '12px', color: theme.danger, wordBreak: 'break-all' }}>{this.error}</div>
+                ) : total === 0 ? (
+                    <div style={{ fontSize: '12px', color: theme.textMuted }}>{i18n.gitStatusNoRepos}</div>
+                ) : this.results.map(t1 => this.renderRepo(t1))}
+            </div>
+            <div style={{
+                flexShrink: 0, padding: '5px 10px', fontSize: '11px', color: theme.textFaint,
+                background: theme.cardBg, borderTop: '1px solid ' + theme.border,
+            }}>{i18n.gitLegend}</div>
         </div>
     }
 }
@@ -752,16 +926,19 @@ interface PackagePanelState {
     webuiOnly: boolean
     isMobile: boolean
     moreMenuOpen: boolean
+    openSubmenu: string | null
     toast: { message: string, kind: 'success' | 'error' } | null
 }
 
 interface ToolbarAction {
     icon: Parameters<typeof getIconUrl>[0]
     label: string
-    run: () => void
+    //Parent actions with children act as a submenu and do not run directly.
+    run?: () => void
     group: number
     //Some actions (e.g. viewing the log) stay usable while an operation is running.
     enabledWhileBusy?: boolean
+    children?: ToolbarAction[]
 }
 
 class PackagePanel extends React.Component<{}, PackagePanelState> {
@@ -774,17 +951,18 @@ class PackagePanel extends React.Component<{}, PackagePanelState> {
     private logBuffer: any = null
     private logCollectorTask: Task<any> | null = null
     private logWindowHandle: NewWindowHandle | null = null
+    private gitStatusWindowHandle: NewWindowHandle | null = null
     private toastTimer: any = null
     constructor(props: any, ctx: any) {
         super(props, ctx)
         this.setState({
             packageList: [], statusText: i18n.ready, statusKind: 'idle', filter: '', webuiOnly: true,
-            isMobile: window.innerWidth < 800, moreMenuOpen: false, toast: null,
+            isMobile: window.innerWidth < 800, moreMenuOpen: false, openSubmenu: null, toast: null,
         })
     }
     private updateMobileState(width: number) {
         let isMobile = width < 800
-        if (isMobile !== this.state.isMobile) this.setState({ isMobile, moreMenuOpen: false })
+        if (isMobile !== this.state.isMobile) this.setState({ isMobile, moreMenuOpen: false, openSubmenu: null })
     }
     onWindowResize = () => {
         let el = this.rootRef.current
@@ -841,6 +1019,21 @@ class PackagePanel extends React.Component<{}, PackagePanelState> {
         this.logWindowHandle = handle
         handle.waitClose().then(() => {
             if (this.logWindowHandle === handle) this.logWindowHandle = null
+        })
+    }
+
+    async openGitStatusWindow() {
+        if (this.gitStatusWindowHandle != null) {
+            await this.gitStatusWindowHandle.activate()
+            return
+        }
+        let handle = await openNewWindow(
+            <GitStatusWindow getPackageNames={() => this.state.packageList.map(t1 => t1.name)} />,
+            { title: i18n.gitStatusTitle, layoutHint: __name__ + '.gitStatus' }
+        )
+        this.gitStatusWindowHandle = handle
+        handle.waitClose().then(() => {
+            if (this.gitStatusWindowHandle === handle) this.gitStatusWindowHandle = null
         })
     }
 
@@ -1276,13 +1469,18 @@ import2env('partic2/packageManager/registry');`,
     async showProxySettings() {
         try {
             let proxySettings = await remoteModule.pm2Registry.get()
-            let current = await proxySettings.getHttpProxyConfig()
+            let [currentHttp, currentWs, initialType] = await Promise.all([
+                proxySettings.getHttpProxyConfig(), proxySettings.getWebSocketProxyConfig(), proxySettings.getProxyType()
+            ])
+            let current = initialType === 'websocket' ? currentWs : currentHttp
             let result = await promptWithForm(<SimpleReactForm1>{(form1) => {
                 let read = () => ({
+                    type: (form1.getRefForInput('type').current?.value as string) ?? 'http',
                     enabled: (form1.getRefForInput('enabled').current?.value as string) === 'on',
                     url: ((form1.getRefForInput('url').current?.value as string) ?? '').trim(),
                     username: (((form1.getRefForInput('username').current?.value as string) ?? '').trim()) || undefined,
                     password: ((form1.getRefForInput('password').current?.value as string) ?? '') || undefined,
+                    key: (((form1.getRefForInput('key').current?.value as string) ?? '').trim()) || undefined,
                 })
                 let test = async () => {
                     let cfg = read()
@@ -1291,50 +1489,49 @@ import2env('partic2/packageManager/registry');`,
                         return
                     }
                     try {
-                        await proxySettings.testHttpProxy(cfg)
+                        if (cfg.type === 'websocket') {
+                            await proxySettings.testWebSocketProxy({ enabled: true, url: cfg.url, key: cfg.key })
+                        } else {
+                            await proxySettings.testHttpProxy({ enabled: true, url: cfg.url, username: cfg.username, password: cfg.password })
+                        }
                         await alert(i18n.proxyTestOk, i18n.proxySettings)
                     } catch (err: any) {
                         throwIfAbortError(err)
                         await alert('Failed: ' + (err.message ?? String(err)) + (err.remoteStack ?? ''), i18n.error)
                     }
                 }
-                return <div style={{ padding: '8px', minWidth: '380px' }}>
-                    <div style={formLabelStyle}>{i18n.proxyEnable}:</div>
-                    <select style={textInputStyle} ref={form1.getRefForInput('enabled')}>
-                        <option value='off'>{i18n.off}</option>
-                        <option value='on'>{i18n.on}</option>
-                    </select>
-                    <div style={formLabelStyle}>{i18n.proxyUrl}:</div>
-                    <div><input style={textInputStyle} ref={form1.getRefForInput('url')} type='text' placeholder='http://127.0.0.1:7890' /></div>
-                    <div style={formLabelStyle}>{i18n.proxyUsername}:</div>
-                    <div><input style={textInputStyle} ref={form1.getRefForInput('username')} type='text' /></div>
-                    <div style={formLabelStyle}>{i18n.proxyPassword}:</div>
-                    <div><input style={textInputStyle} ref={form1.getRefForInput('password')} type='password' /></div>
-                    <div className={css.flexRow} style={{ marginTop: '10px' }}>
-                        <button style={secondaryBtnStyle} onClick={() => test()}>{i18n.testProxy}</button>
-                    </div>
-                </div>
+                return <ProxySettingsFormFields form1={form1} initialType={initialType} onTest={() => test()} />
             }}</SimpleReactForm1>, {
                 title: i18n.proxySettings,
                 initialValue: {
                     enabled: current.enabled ? 'on' : 'off',
+                    type: initialType,
                     url: current.url,
-                    username: current.username ?? '',
-                    password: current.password ?? '',
+                    username: currentHttp.username ?? '',
+                    password: currentHttp.password ?? '',
+                    key: currentWs.key ?? '',
                 }
             })
             if (result == null) return
-            let cfg = {
-                enabled: result.enabled === 'on',
-                url: (result.url as string).trim(),
-                username: ((result.username as string) ?? '').trim() || undefined,
-                password: ((result.password as string) ?? '') || undefined,
-            }
-            if (cfg.enabled && cfg.url === '') {
+            let type = result.type === 'websocket' ? 'websocket' : 'http'
+            let enabled = result.enabled === 'on'
+            let url = (result.url as string).trim()
+            if (enabled && url === '') {
                 await alert(i18n.proxyUrl + '?', i18n.proxySettings)
                 return
             }
-            await proxySettings.setHttpProxyConfig(cfg)
+            if (type === 'websocket') {
+                await proxySettings.setWebSocketProxyConfig({
+                    enabled, url,
+                    key: ((result.key as string) ?? '').trim() || undefined,
+                })
+            } else {
+                await proxySettings.setHttpProxyConfig({
+                    enabled, url,
+                    username: ((result.username as string) ?? '').trim() || undefined,
+                    password: ((result.password as string) ?? '') || undefined,
+                })
+            }
             await alert(i18n.proxySaved, i18n.proxySettings)
         } catch (err: any) {
             throwIfAbortError(err)
@@ -1390,7 +1587,13 @@ import2env('partic2/packageManager/registry');`,
             { icon: 'zap.svg', label: i18n.upgradeCorePackages, run: () => this.upgradeCorePackages(), group: 2 },
             { icon: 'database.svg', label: i18n.updatePackageIndex, run: () => this.updatePackageIndex(), group: 2 },
             { icon: 'trash.svg', label: i18n.cleanPackageInstallCache, run: () => this.cleanPackageInstallCache(), group: 2 },
-            { icon: 'git-branch.svg', label: i18n.repositories, run: () => this.syncGitRemotes(), group: 2 },
+            {
+                icon: 'git-branch.svg', label: i18n.repositories, group: 2,
+                children: [
+                    { icon: 'refresh-cw.svg', label: i18n.syncRemotes, run: () => this.syncGitRemotes(), group: 0 },
+                    { icon: 'eye.svg', label: i18n.gitStatus, run: () => this.openGitStatusWindow(), group: 0 },
+                ]
+            },
             { icon: 'terminal.svg', label: i18n.viewLog, run: () => this.openLogWindow(), group: 3, enabledWhileBusy: true },
             { icon: 'folder.svg', label: i18n.fileManager, run: () => this.openFileManager(), group: 3 },
             { icon: 'globe.svg', label: i18n.proxySettings, run: () => this.showProxySettings(), group: 3 },
@@ -1408,6 +1611,39 @@ import2env('partic2/packageManager/registry');`,
                     ? <span key={'spacer'} style={{ flexGrow: 1 }} />
                     : <span key={'sep' + idx} style={{ width: '1px', height: '20px', background: theme.border, margin: '0 4px' }} />)
             }
+            if (t1.children != undefined) {
+                let open = this.state.openSubmenu === t1.label
+                out.push(
+                    <span key={t1.label} style={{ position: 'relative', display: 'inline-flex' }}>
+                        <button onClick={() => this.setState({ openSubmenu: open ? null : t1.label })}
+                            style={ghostBtnStyle} disabled={busy && !t1.enabledWhileBusy} title={t1.label}>
+                            <img src={getIconUrl(t1.icon)} style={btnIcon} />{t1.label}
+                            <img src={getIconUrl('chevron-down.svg')}
+                                style={{ width: '12px', height: '12px', opacity: 0.6 }} />
+                        </button>
+                        {open && (
+                            <div style={{ position: 'fixed', inset: 0, zIndex: 998 }}
+                                onPointerDown={() => this.setState({ openSubmenu: null })} />
+                        )}
+                        {open && (
+                            <div style={{
+                                position: 'absolute', top: '100%', left: 0, zIndex: 999, marginTop: '2px',
+                                background: theme.cardBg, border: '1px solid ' + theme.border,
+                                borderRadius: theme.radius, boxShadow: theme.shadowHover,
+                                padding: '4px', minWidth: '190px', display: 'flex', flexDirection: 'column',
+                            }}>
+                                {t1.children.map(t2 => (
+                                    <button key={t2.label} onClick={() => { this.setState({ openSubmenu: null }); t2.run?.() }}
+                                        style={menuItemStyle}>
+                                        <img src={getIconUrl(t2.icon)} style={{ width: '16px', height: '16px' }} />{t2.label}
+                                    </button>
+                                ))}
+                            </div>
+                        )}
+                    </span>
+                )
+                return
+            }
             out.push(
                 <button key={t1.label} onClick={t1.run} style={ghostBtnStyle}
                     disabled={busy && !t1.enabledWhileBusy} title={t1.label}>
@@ -1422,25 +1658,44 @@ import2env('partic2/packageManager/registry');`,
         return (
             <div>
                 <div style={{ position: 'fixed', inset: 0, zIndex: 999 }}
-                    onPointerDown={() => this.setState({ moreMenuOpen: false })} />
+                    onPointerDown={() => this.setState({ moreMenuOpen: false, openSubmenu: null })} />
                 <div style={{
                     position: 'absolute', right: '8px', top: '100%', zIndex: 1000,
                     background: theme.cardBg, border: '1px solid ' + theme.border,
                     borderRadius: theme.radius, boxShadow: theme.shadowHover,
                     padding: '4px', minWidth: '170px', display: 'flex', flexDirection: 'column',
                 }}>
-                    {items.map(t1 => (
-                        <button key={t1.label} disabled={busy && !t1.enabledWhileBusy}
-                            onClick={() => { this.setState({ moreMenuOpen: false }); t1.run() }}
-                            style={{
-                                display: 'flex', alignItems: 'center', gap: '8px',
-                                background: 'transparent', border: 'none', borderRadius: theme.radiusSm,
-                                padding: '9px 10px', fontSize: '13px', color: theme.text,
-                                cursor: 'pointer', textAlign: 'left', whiteSpace: 'nowrap',
-                            }}>
-                            <img src={getIconUrl(t1.icon)} style={{ width: '16px', height: '16px' }} />{t1.label}
-                        </button>
-                    ))}
+                    {items.map(t1 => {
+                        if (t1.children != undefined) {
+                            let open = this.state.openSubmenu === t1.label
+                            return (
+                                <div key={t1.label}>
+                                    <button disabled={busy && !t1.enabledWhileBusy}
+                                        onClick={() => this.setState({ openSubmenu: open ? null : t1.label })}
+                                        style={menuItemStyle}>
+                                        <img src={getIconUrl(t1.icon)} style={{ width: '16px', height: '16px' }} />{t1.label}
+                                        <span style={{ flexGrow: 1 }} />
+                                        <img src={getIconUrl(open ? 'chevron-down.svg' : 'chevron-right.svg')}
+                                            style={{ width: '14px', height: '14px', opacity: 0.6 }} />
+                                    </button>
+                                    {open && t1.children.map(t2 => (
+                                        <button key={t2.label} disabled={busy && !t2.enabledWhileBusy}
+                                            onClick={() => { this.setState({ moreMenuOpen: false, openSubmenu: null }); t2.run?.() }}
+                                            style={{ ...menuItemStyle, paddingLeft: '28px' }}>
+                                            <img src={getIconUrl(t2.icon)} style={{ width: '16px', height: '16px' }} />{t2.label}
+                                        </button>
+                                    ))}
+                                </div>
+                            )
+                        }
+                        return (
+                            <button key={t1.label} disabled={busy && !t1.enabledWhileBusy}
+                                onClick={() => { this.setState({ moreMenuOpen: false }); t1.run?.() }}
+                                style={menuItemStyle}>
+                                <img src={getIconUrl(t1.icon)} style={{ width: '16px', height: '16px' }} />{t1.label}
+                            </button>
+                        )
+                    })}
                 </div>
             </div>
         )
@@ -1626,6 +1881,53 @@ import2env('partic2/packageManager/registry');`,
     }
 }
 
+//Proxy dialog fields. HTTP proxy needs username/password while websocket proxy needs key,
+//so the fields below the type selector are switched when the type changes.
+class ProxySettingsFormFields extends React.Component<{
+    form1: SimpleReactForm1
+    initialType: string
+    onTest: () => void
+}, { type: string }> {
+    constructor(props: { form1: SimpleReactForm1, initialType: string, onTest: () => void }) {
+        super(props)
+        this.state = { type: props.initialType }
+    }
+    render() {
+        let form1 = this.props.form1
+        let isWebSocket = this.state.type === 'websocket'
+        return <div style={{ padding: '8px', minWidth: '380px' }}>
+            <div style={formLabelStyle}>{i18n.proxyEnable}:</div>
+            <select style={textInputStyle} ref={form1.getRefForInput('enabled')}>
+                <option value='off'>{i18n.off}</option>
+                <option value='on'>{i18n.on}</option>
+            </select>
+            <div style={formLabelStyle}>{i18n.proxyType}:</div>
+            <select style={textInputStyle} ref={form1.getRefForInput('type')} value={this.state.type}
+                onChange={(e: any) => this.setState({ type: e.currentTarget.value })}>
+                <option value='http'>HTTP</option>
+                <option value='websocket'>WebSocket</option>
+            </select>
+            <div style={formLabelStyle}>{i18n.proxyUrl}:</div>
+            <div><input style={textInputStyle} ref={form1.getRefForInput('url')} type='text'
+                placeholder='http://127.0.0.1:7890 / ws://127.0.0.1:2081/wsproxy' /></div>
+            {/*Keep the hidden fields mounted, so switching type does not lose edited values.*/}
+            <div style={{ display: isWebSocket ? 'none' : 'block' }}>
+                <div style={formLabelStyle}>{i18n.proxyUsername}:</div>
+                <div><input style={textInputStyle} ref={form1.getRefForInput('username')} type='text' /></div>
+                <div style={formLabelStyle}>{i18n.proxyPassword}:</div>
+                <div><input style={textInputStyle} ref={form1.getRefForInput('password')} type='password' /></div>
+            </div>
+            <div style={{ display: isWebSocket ? 'block' : 'none' }}>
+                <div style={formLabelStyle}>{i18n.proxyKey}:</div>
+                <div><input style={textInputStyle} ref={form1.getRefForInput('key')} type='password' /></div>
+            </div>
+            <div className={css.flexRow} style={{ marginTop: '10px' }}>
+                <button style={secondaryBtnStyle} onClick={() => this.props.onTest()}>{i18n.testProxy}</button>
+            </div>
+        </div>
+    }
+}
+
 // ---- Shared style helpers ----
 const textInputStyle: React.CSSProperties = {
     width: '100%', boxSizing: 'border-box', padding: '6px 8px',
@@ -1673,6 +1975,13 @@ const iconBtnStyle: React.CSSProperties = {
     background: 'transparent', border: '1px solid ' + theme.border,
     borderRadius: theme.radiusSm, padding: '6px', cursor: 'pointer',
     width: '34px', height: '34px',
+}
+
+const menuItemStyle: React.CSSProperties = {
+    display: 'flex', alignItems: 'center', gap: '8px',
+    background: 'transparent', border: 'none', borderRadius: theme.radiusSm,
+    padding: '9px 10px', fontSize: '13px', color: theme.text,
+    cursor: 'pointer', textAlign: 'left', whiteSpace: 'nowrap',
 }
 
 // ---------------------------------------------------------------------------
