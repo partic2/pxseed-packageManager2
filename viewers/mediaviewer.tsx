@@ -2,7 +2,7 @@ import * as React from 'preact'
 import { css, JsxClassComponent } from 'partic2/pComponentUi/domui'
 import { openNewWindow } from 'partic2/pComponentUi/workspace'
 import { getIconUrl } from 'partic2/pxseedMedia1/index1'
-import { FileHandler, FileHandlerContext, theme, getFileName, getExt, formatSize } from '../fileviewerlib'
+import { FileHandler, FileHandlerContext, theme, getFileName, getExt, formatSize } from './fileviewerlib'
 
 const VIDEO_EXT = ['.mp4', '.webm', '.avi', '.mov', '.mkv', '.ogv', '.m4v']
 

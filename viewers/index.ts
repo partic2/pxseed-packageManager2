@@ -1,4 +1,4 @@
-import { fileHandlerRegistry } from '../fileviewerlib'
+import { fileHandlerRegistry } from './fileviewerlib'
 import { TextFileHandler } from './textviewer'
 import { CodeFileHandler } from './codeviewer'
 import { ImageFileHandler } from './imageviewer'

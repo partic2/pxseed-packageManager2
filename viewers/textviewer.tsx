@@ -6,7 +6,7 @@ import { alert } from 'partic2/pComponentUi/window'
 import { getIconUrl } from 'partic2/pxseedMedia1/index1'
 import { utf8conv } from 'partic2/CodeRunner/jsutils2'
 import { SimpleFileSystem } from 'partic2/CodeRunner/JsEnviron'
-import { FileHandler, FileHandlerContext, ViewerHeader, theme, getFileName, formatSize, viewerButtonStyle } from '../fileviewerlib'
+import { FileHandler, FileHandlerContext, ViewerHeader, theme, getFileName, formatSize, viewerButtonStyle } from './fileviewerlib'
 
 // ---------------------------------------------------------------------------
 // 纯文本查看/编辑器

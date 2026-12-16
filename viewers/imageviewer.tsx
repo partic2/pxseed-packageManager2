@@ -2,7 +2,7 @@ import * as React from 'preact'
 import { css, JsxClassComponent } from 'partic2/pComponentUi/domui'
 import { openNewWindow } from 'partic2/pComponentUi/workspace'
 import { getIconUrl } from 'partic2/pxseedMedia1/index1'
-import { FileHandler, FileHandlerContext, ViewerHeader, theme, getFileName, formatSize, viewerButtonStyle } from '../fileviewerlib'
+import { FileHandler, FileHandlerContext, ViewerHeader, theme, getFileName, formatSize, viewerButtonStyle } from './fileviewerlib'
 
 const MIN_SCALE = 0.1
 const MAX_SCALE = 10

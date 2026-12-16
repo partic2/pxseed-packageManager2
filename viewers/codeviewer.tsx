@@ -13,7 +13,7 @@ import * as cmjs from 'partic2/codemirror2026/prebuilt/@codemirror-lang-javascri
 import * as codemirror from 'partic2/codemirror2026/prebuilt/codemirror'
 import { CodeMirrorEditor } from 'partic2/codemirror2026/preact'
 
-import { FileHandler, FileHandlerContext, ViewerHeader, theme, getFileName, getExt, formatSize, viewerButtonStyle } from '../fileviewerlib'
+import { FileHandler, FileHandlerContext, ViewerHeader, theme, getFileName, getExt, formatSize, viewerButtonStyle } from './fileviewerlib'
 
 // JS/TS 使用内置的 javascript 语法解析，其余语言以纯文本方式展示
 const JAVASCRIPT_EXT = ['.js', '.jsx', '.ts', '.tsx', '.mjs', '.cjs', '.json']

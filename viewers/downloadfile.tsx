@@ -1,5 +1,5 @@
 import { RequestDownload } from 'partic2/jsutils1/webutils'
-import { FileHandler, FileHandlerContext, getFileName } from '../fileviewerlib'
+import { FileHandler, FileHandlerContext, getFileName } from './fileviewerlib'
 
 /**
  * 保底处理器：没有更合适的查看器时，直接把文件下载到本地。

@@ -4,7 +4,7 @@ import { openNewWindow } from 'partic2/pComponentUi/workspace'
 import { alert } from 'partic2/pComponentUi/window'
 import { getIconUrl } from 'partic2/pxseedMedia1/index1'
 import { SimpleFileSystem } from 'partic2/CodeRunner/JsEnviron'
-import { FileHandler, FileHandlerContext, ViewerHeader, theme, getFileName, formatSize, viewerButtonStyle } from '../fileviewerlib'
+import { FileHandler, FileHandlerContext, ViewerHeader, theme, getFileName, formatSize, viewerButtonStyle } from './fileviewerlib'
 
 const BYTES_PER_ROW = 16
 const ROWS_PER_PAGE = 32
