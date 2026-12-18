@@ -226,18 +226,12 @@ class PackagePanel extends React.Component<{}, PackagePanelState> {
     //wait until it is back online, then reload the page.
     async restartServerProcess() {
         if ((await confirm(i18n.confirmRestartServer)) !== 'ok') return
-        this.setStatus(i18n.restartingServer)
-        try {
-            let host1 = await getPersistentRegistered(ServerHostWorker1RpcName)
-            let client1 = await host1!.ensureConnected()
-            let funcs = await getAttachedRemoteRigstryFunction(client1)
-            //The reply never arrives because the process exits, so just ignore it.
-            funcs.jsExec('globalThis.close()', null).catch(() => { })
-        } catch (err) { }
+        this.setStatus(i18n.restartingServer);
+        (await remoteModule.registry.get()).serverHostWorker1Restart().catch(()=>{});
+        await sleep(500);
         //Wait for the old process to go down and the restarted one to come up.
-        if (await this.waitServerDown(10000)) {
-            await this.waitServerUp(90000)
-        }
+        let {config}=await import('partic2/packageManager/webui');
+        config.warningBeforeUnload=false;
         window.location.reload()
     }
 
@@ -248,24 +242,6 @@ class PackagePanel extends React.Component<{}, PackagePanelState> {
         } catch (err) {
             return false
         }
-    }
-
-    private async waitServerDown(timeout: number) {
-        let deadline = Date.now() + timeout
-        while (Date.now() < deadline) {
-            if (!await this.probeServer()) return true
-            await sleep(500)
-        }
-        return false
-    }
-
-    private async waitServerUp(timeout: number) {
-        let deadline = Date.now() + timeout
-        while (Date.now() < deadline) {
-            if (await this.probeServer()) return true
-            await sleep(500)
-        }
-        return false
     }
 
     showToast(message: string, kind: 'success' | 'error') {
@@ -495,13 +471,13 @@ class PackagePanel extends React.Component<{}, PackagePanelState> {
             </div>
         }}</SimpleReactForm1>, { title: i18n.syncRemotes, initialValue })
         if (result == null) return
-        let selected = eligible.map(t1 => t1.packageName).filter(t1 => result[t1] === true)
-        if (selected.length === 0) return
+        let notSyncYet = eligible.map(t1 => t1.packageName).filter(t1 => result[t1] === true)
+        if (notSyncYet.length === 0) return
         this.setStatus(i18n.syncingRemotes)
         try {
             let pm2Registry = await remoteModule.pm2Registry.get()
             let summary = await this.runOperation<import('../registry').PackageGitRemoteSyncResult[]>(
-                'SYNC GIT REMOTES', () => pm2Registry.syncPackageGitRemotes(selected))
+                'SYNC GIT REMOTES', () => pm2Registry.syncPackageGitRemotes([]))
             let addedCount = 0, removedCount = 0, skippedCount = 0
             for (let t1 of summary) {
                 if (t1.skipped != undefined) {
@@ -695,6 +671,8 @@ import2env('partic2/packageManager/registry');`,
     }
     async backToV1(){
         await setPackageManagerWebuiEntry({module:'partic2/packageManager/webui2',func:'main'});
+        let {config}=await import('partic2/packageManager/webui');
+        config.warningBeforeUnload=false;
         location.reload();
     }
     async showProxySettings() {
