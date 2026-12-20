@@ -11,7 +11,7 @@
             "name": "typescript"
         }
     ],
-    "description": "",
+    "description": "Modern package manager UI and backend for pxseed with package cards, install/upgrade and git proxy settings, operation logs, window management, and built-in file explorer/viewers for code, text, images, media, and binary files.",
     "clean":{
         "include": [
             "**/*.js",

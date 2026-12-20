@@ -11,7 +11,7 @@ import { openNewWindow, NewWindowHandle } from 'partic2/pComponentUi/workspace'
 import { utf8conv } from 'partic2/CodeRunner/jsutils2'
 import {
     theme, getFileKindIcon, formatSize, formatDate, FileHandler, fileHandlerRegistry,
-} from './viewers/fileviewerlib'
+} from './fileviewerlib'
 import { registerBuiltinFileHandlers } from 'partic2/packageManager2/viewers/index'
 export var __name__ = requirejs.getLocalRequireModule(require)
 export const fileIdProp = '__partic2/packageManager2/fileviewer.fileId'

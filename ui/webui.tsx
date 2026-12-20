@@ -1,7 +1,6 @@
 import * as React from 'preact'
 import { ReactRefEx, css } from 'partic2/pComponentUi/domui'
 import { bindToRemoteRpcTask, easyCallRemoteJsonFunction, getPersistentRegistered, importRemoteModule, ServerHostWorker1Rpc, ServerHostWorker1RpcName } from 'partic2/pxprpcClient/registry'
-import { getAttachedRemoteRigstryFunction } from 'partic2/pxprpcClient/pxseedremotefuncs'
 import { GenerateRandomString, LogHandlerArg0, Task, assert, requirejs, sleep, throwIfAbortError } from 'partic2/jsutils1/base'
 import { GetPersistentConfig, getResourceManager, path, RequestDownload, SavePersistentConfig, selectFile, useDeviceWidth } from 'partic2/jsutils1/webutils'
 import { promptWithForm, SimpleReactForm1, ValueCheckBox } from 'partic2/pComponentUi/input'
@@ -222,8 +221,7 @@ class PackagePanel extends React.Component<{}, PackagePanelState> {
         })
     }
 
-    //Ask the server host worker to exit (the supervising deamon restarts it),
-    //wait until it is back online, then reload the page.
+    //Restart the server host worker, then reload the page once it is back.
     async restartServerProcess() {
         if ((await confirm(i18n.confirmRestartServer)) !== 'ok') return
         this.setStatus(i18n.restartingServer);
@@ -233,15 +231,6 @@ class PackagePanel extends React.Component<{}, PackagePanelState> {
         let {config}=await import('partic2/packageManager/webui');
         config.warningBeforeUnload=false;
         window.location.reload()
-    }
-
-    private async probeServer() {
-        try {
-            await fetch(window.location.origin + '/?__probe=' + Date.now(), { cache: 'no-store' })
-            return true
-        } catch (err) {
-            return false
-        }
     }
 
     showToast(message: string, kind: 'success' | 'error') {
@@ -437,9 +426,8 @@ class PackagePanel extends React.Component<{}, PackagePanelState> {
             this.showToast(i18n.syncRemotesAllInSync, 'success')
             return
         }
-        //Only packages that still need changes are selected by default.
+        //Nothing is selected by default.
         let initialValue: Record<string, boolean> = {}
-        for (let t1 of eligible) initialValue[t1.packageName] = !t1.inSync
         let result = await promptWithForm(<SimpleReactForm1>{(form1) => {
             return <div className={css.flexColumn} style={{ padding: '8px', minWidth: '380px' }}>
                 <div style={{ fontSize: '12px', color: theme.textMuted, lineHeight: '1.5', marginBottom: '8px' }}>
