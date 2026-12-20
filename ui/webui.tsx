@@ -233,6 +233,18 @@ class PackagePanel extends React.Component<{}, PackagePanelState> {
         window.location.reload()
     }
 
+    //Ask the ServerHost process to exit, the page will lose its connection.
+    async exitServerProcess() {
+        if ((await confirm(i18n.confirmExitServer)) !== 'ok') return
+        this.setStatus(i18n.exitingServer, 'busy')
+        try {
+            let pm2Registry = await remoteModule.pm2Registry.get()
+            pm2Registry.serverHostExit().catch(() => { })
+        } catch (err) { }
+        await sleep(500)
+        this.setStatus(i18n.serverExited, 'error')
+    }
+
     showToast(message: string, kind: 'success' | 'error') {
         if (this.toastTimer != null) {
             clearTimeout(this.toastTimer)
@@ -465,7 +477,7 @@ class PackagePanel extends React.Component<{}, PackagePanelState> {
         try {
             let pm2Registry = await remoteModule.pm2Registry.get()
             let summary = await this.runOperation<import('../registry').PackageGitRemoteSyncResult[]>(
-                'SYNC GIT REMOTES', () => pm2Registry.syncPackageGitRemotes([]))
+                'SYNC GIT REMOTES', () => pm2Registry.syncPackageGitRemotes(notSyncYet))
             let addedCount = 0, removedCount = 0, skippedCount = 0
             for (let t1 of summary) {
                 if (t1.skipped != undefined) {
@@ -796,7 +808,13 @@ import2env('partic2/packageManager/registry');`,
             { icon: 'globe.svg', label: i18n.proxySettings, run: () => this.showProxySettings(), group: 3 },
             { icon: 'book-open.svg', label: i18n.openNotebook, run: () => this.openNotebook(), group: 3 },
             { icon: 'arrow-left.svg', label: i18n.backToV1, run: () => this.backToV1(), group: 3 },
-            { icon: 'power.svg', label: i18n.restartServer, run: () => this.restartServerProcess(), group: 3 },
+            {
+                icon: 'power.svg', label: i18n.serverControl, group: 3,
+                children: [
+                    { icon: 'refresh-cw.svg', label: i18n.restartServer, run: () => this.restartServerProcess(), group: 0 },
+                    { icon: 'log-out.svg', label: i18n.exitServer, run: () => this.exitServerProcess(), group: 0 },
+                ]
+            },
         ]
     }
     private renderDesktopActions(busy: boolean): React.VNode[] {

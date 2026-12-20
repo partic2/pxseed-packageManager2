@@ -4,7 +4,7 @@ import { getPersistentRegistered, importRemoteModule, ServerHostWorker1RpcName }
 import { Singleton } from 'partic2/CodeRunner/jsutils2'
 import { getIconUrl } from 'partic2/pxseedMedia1/index1'
 import { i18n } from './i18n'
-import { theme, secondaryBtnStyle } from './theme'
+import { theme, secondaryBtnStyle, toggleStyle } from './theme'
 import { describeRemoteSkipReason } from './operationlog'
 
 //Same remote module singleton as webui.tsx, kept local so this module does not
@@ -37,6 +37,8 @@ export class GitStatusWindow extends JsxClassComponent<{ getPackageNames: () => 
     error: string | null = null
     results: GitStatusResult[] = []
     expanded: Record<string, boolean> = {}
+    filter = ''
+    onlyChanged = false
     private reloadToken = 0
     componentDidMount() {
         this.reload()
@@ -135,6 +137,12 @@ export class GitStatusWindow extends JsxClassComponent<{ getPackageNames: () => 
         let total = this.results.length
         let changed = this.results.filter(t1 => t1.skipped == undefined && t1.changes.length > 0).length
         let skipped = this.results.filter(t1 => t1.skipped != undefined).length
+        let q = this.filter.trim().toLowerCase()
+        let visible = this.results.filter(t1 => {
+            if (this.onlyChanged && !(t1.skipped == undefined && t1.changes.length > 0)) return false
+            if (q !== '' && t1.packageName.toLowerCase().indexOf(q) < 0 && t1.dir.toLowerCase().indexOf(q) < 0) return false
+            return true
+        })
         return <div className={css.flexColumn} style={{
             height: '100%', minWidth: '460px', minHeight: '300px', background: theme.pageBg,
         }}>
@@ -151,6 +159,33 @@ export class GitStatusWindow extends JsxClassComponent<{ getPackageNames: () => 
                     {i18n.gitStatusRefresh}
                 </button>
             </div>
+            <div className={css.flexRow} style={{
+                flexShrink: 0, alignItems: 'center', gap: '8px', padding: '6px 10px',
+                background: theme.cardBg, borderBottom: '1px solid ' + theme.border,
+            }}>
+                <div className={css.flexRow} style={{
+                    alignItems: 'center', flexGrow: 1, minWidth: 0,
+                    background: theme.inputBg, border: '1px solid ' + theme.borderStrong,
+                    borderRadius: theme.radiusSm, padding: '0 8px',
+                }}>
+                    <img src={getIconUrl('search.svg')} style={{ width: '14px', height: '14px', opacity: 0.5, flexShrink: 0 }} />
+                    <input value={this.filter}
+                        onInput={(e: any) => { this.filter = e.currentTarget.value; this.setState({}) }}
+                        placeholder={i18n.gitStatusFilterPlaceholder}
+                        style={{
+                            border: 'none', outline: 'none', flexGrow: 1, minWidth: 0,
+                            padding: '4px 6px', fontSize: '12px', background: 'transparent', color: theme.text,
+                        }} />
+                    {this.filter !== '' && (
+                        <a href="javascript:;" onClick={() => { this.filter = ''; this.setState({}) }}
+                            style={{ opacity: 0.5, flexShrink: 0 }}>
+                            <img src={getIconUrl('x.svg')} style={{ width: '12px', height: '12px' }} />
+                        </a>
+                    )}
+                </div>
+                <a href="javascript:;" onClick={() => { this.onlyChanged = !this.onlyChanged; this.setState({}) }}
+                    style={toggleStyle(this.onlyChanged)}>{i18n.gitStatusOnlyChanged}</a>
+            </div>
             <div style={{ flexGrow: 1, overflow: 'auto', padding: '8px' }}>
                 {this.loading ? (
                     <div style={{ fontSize: '12px', color: theme.textMuted }}>{i18n.gitStatusLoading}</div>
@@ -158,7 +193,9 @@ export class GitStatusWindow extends JsxClassComponent<{ getPackageNames: () => 
                     <div style={{ fontSize: '12px', color: theme.danger, wordBreak: 'break-all' }}>{this.error}</div>
                 ) : total === 0 ? (
                     <div style={{ fontSize: '12px', color: theme.textMuted }}>{i18n.gitStatusNoRepos}</div>
-                ) : this.results.map(t1 => this.renderRepo(t1))}
+                ) : visible.length === 0 ? (
+                    <div style={{ fontSize: '12px', color: theme.textMuted }}>{i18n.gitStatusFilterEmpty}</div>
+                ) : visible.map(t1 => this.renderRepo(t1))}
             </div>
             <div style={{
                 flexShrink: 0, padding: '5px 10px', fontSize: '11px', color: theme.textFaint,

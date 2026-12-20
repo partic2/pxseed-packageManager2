@@ -1,7 +1,8 @@
-import { ArrayBufferConcat, assert, requirejs } from 'partic2/jsutils1/base'
+import { ArrayBufferConcat, assert, requirejs, sleep } from 'partic2/jsutils1/base'
 import { GetPersistentConfig, getWWWRoot, SavePersistentConfig } from 'partic2/jsutils1/webutils'
 import { ExtendStreamReader } from 'partic2/CodeRunner/jsutils2'
 import { defaultGitClient } from 'partic2/packageManager/pkgfetcher'
+import { easyCallRemoteJsonFunction, getPersistentRegistered, ServerHostRpcName } from 'partic2/pxprpcClient/registry'
 import { getNodeCompatApi } from 'pxseedBuildScript/util'
 
 let __name__ = requirejs.getLocalRequireModule(require)
@@ -376,6 +377,26 @@ export async function syncPackageGitRemotes(pkgNames: string[]): Promise<Package
         }
     }
     return results
+}
+
+// ---------------------------------------------------------------------------
+// Server host control
+// ---------------------------------------------------------------------------
+//Ask the server host process to exit. This runs on the server worker, the real
+//exit happens in ServerHost where process.exit is available.
+export async function serverHostExit() {
+    easyCallRemoteJsonFunction(await (await getPersistentRegistered(ServerHostRpcName))!.ensureConnected(),
+        'partic2/packageManager2/registry', '__exitServerHostProcess', []).catch(() => { })
+    await sleep(100)
+}
+
+export function __exitServerHostProcess() {
+    let g: any = globalThis
+    if (g.process != undefined && typeof g.process.exit === 'function') {
+        g.process.exit(0)
+    } else if (typeof g.close === 'function') {
+        g.close()
+    }
 }
 
 // ---------------------------------------------------------------------------

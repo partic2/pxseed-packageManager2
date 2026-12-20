@@ -79,6 +79,11 @@ export let i18n = {
     restartServer: 'Restart Server',
     confirmRestartServer: 'Restart the server process and reload the page?',
     restartingServer: 'Restarting server...',
+    serverControl: 'Server',
+    exitServer: 'Exit Server',
+    confirmExitServer: 'Exit the server process? The page will lose connection.',
+    exitingServer: 'Exiting server...',
+    serverExited: 'Server exited',
     syncRemotes: 'Sync Git Remotes',
     syncRemotesHint: 'Set the git remotes of each selected package repository to match the repositories registered for its scope in RepositoriesRegistry. Remotes that are not registered will be removed.',
     syncingRemotes: 'Syncing git remotes...',
@@ -99,6 +104,9 @@ export let i18n = {
     gitStatusNoRepos: 'No package repository found.',
     gitStatusFiles: 'files',
     gitStatusRefresh: 'Refresh',
+    gitStatusFilterPlaceholder: 'Filter package name or path',
+    gitStatusOnlyChanged: 'Only changed',
+    gitStatusFilterEmpty: 'No matching repository.',
     gitLegend: 'M modified · A added · D deleted · ?? untracked'
 }
 
@@ -178,6 +186,11 @@ if (language.get().split('-').includes('zh')) {
     i18n.restartServer = '重启服务端'
     i18n.confirmRestartServer = '确定重启服务端进程并刷新页面？'
     i18n.restartingServer = '正在重启服务端...'
+    i18n.serverControl = '服务端'
+    i18n.exitServer = '退出服务端'
+    i18n.confirmExitServer = '确定退出服务端进程？页面将无法再连接。'
+    i18n.exitingServer = '正在退出服务端...'
+    i18n.serverExited = '服务端已退出'
     i18n.syncRemotes = '同步 Git Remote'
     i18n.syncRemotesHint = '将所选包源码仓库的 git remote 调整为当前 RepositoriesRegistry 中该包所属 scope 的仓库地址，未在其中的 remote 会被删除。'
     i18n.syncingRemotes = '正在同步 git remote...'
@@ -198,5 +211,8 @@ if (language.get().split('-').includes('zh')) {
     i18n.gitStatusNoRepos = '没有找到包仓库。'
     i18n.gitStatusFiles = '个文件'
     i18n.gitStatusRefresh = '刷新'
+    i18n.gitStatusFilterPlaceholder = '筛选包名或路径'
+    i18n.gitStatusOnlyChanged = '仅有修改'
+    i18n.gitStatusFilterEmpty = '没有匹配的仓库。'
     i18n.gitLegend = 'M 修改 · A 新增 · D 删除 · ?? 未跟踪'
 }
