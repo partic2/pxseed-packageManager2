@@ -107,7 +107,32 @@ export let i18n = {
     gitStatusFilterPlaceholder: 'Filter package name or path',
     gitStatusOnlyChanged: 'Only changed',
     gitStatusFilterEmpty: 'No matching repository.',
-    gitLegend: 'M modified · A added · D deleted · ?? untracked'
+    gitLegend: 'M modified · A added · D deleted · ?? untracked',
+    manageRepos: 'Manage Repositories',
+    reposManagerTitle: 'Repositories',
+    reposHint: 'Repository url templates of each scope, the earlier one has higher priority. ${scope} and ${subname} are expanded from the package name.',
+    reposAddScope: 'Add scope',
+    reposScopePlaceholder: 'scope name, e.g. partic2',
+    reposRepoPlaceholder: 'Repository url template, e.g. https://github.com/partic2/pxseed-${subname}.git',
+    reposAddRepo: 'Add repository',
+    reposSave: 'Save',
+    reposSaved: 'Saved.',
+    reposOptimize: 'Test & Optimize',
+    reposOptimizing: 'Testing...',
+    reposOptimized: 'Priority updated by network test.',
+    reposProbeOk: 'ok',
+    reposProbeFailed: 'unreachable',
+    reposProbeInvalid: 'invalid url',
+    reposEmpty: 'No repository registered.',
+    reposNoScopes: 'No scope found.',
+    reposRefresh: 'Refresh',
+    reposLoading: 'Loading repositories...',
+    reposMoveUp: 'Move up',
+    reposMoveDown: 'Move down',
+    reposRemove: 'Remove',
+    reposScopeExists: 'Scope already exists.',
+    reposCount: 'repositories',
+    confirmUpgrade: 'Local changes that have notbeen pushed will be overwritten. Continue with the upgrade ',
 }
 
 if (language.get().split('-').includes('zh')) {
@@ -215,4 +240,29 @@ if (language.get().split('-').includes('zh')) {
     i18n.gitStatusOnlyChanged = '仅有修改'
     i18n.gitStatusFilterEmpty = '没有匹配的仓库。'
     i18n.gitLegend = 'M 修改 · A 新增 · D 删除 · ?? 未跟踪'
+    i18n.manageRepos = '管理仓库'
+    i18n.reposManagerTitle = '仓库管理'
+    i18n.reposHint = '各 scope 的仓库地址模板，越靠前优先级越高。${scope} 和 ${subname} 会按包名展开。'
+    i18n.reposAddScope = '新增 scope'
+    i18n.reposScopePlaceholder = 'scope 名称，如 partic2'
+    i18n.reposRepoPlaceholder = '仓库地址模板，如 https://github.com/partic2/pxseed-${subname}.git'
+    i18n.reposAddRepo = '添加仓库'
+    i18n.reposSave = '保存'
+    i18n.reposSaved = '已保存。'
+    i18n.reposOptimize = '测试并优化'
+    i18n.reposOptimizing = '测试中...'
+    i18n.reposOptimized = '已按网络状况调整优先级。'
+    i18n.reposProbeOk = '可用'
+    i18n.reposProbeFailed = '不可访问'
+    i18n.reposProbeInvalid = '地址无效'
+    i18n.reposEmpty = '尚未登记仓库。'
+    i18n.reposNoScopes = '没有找到 scope。'
+    i18n.reposRefresh = '刷新'
+    i18n.reposLoading = '正在读取仓库配置...'
+    i18n.reposMoveUp = '上移'
+    i18n.reposMoveDown = '下移'
+    i18n.reposRemove = '删除'
+    i18n.reposScopeExists = 'scope 已存在。'
+    i18n.reposCount = '个仓库'
+    i18n.confirmUpgrade = '未推送的本地修改将被覆盖，是否继续升级'
 }

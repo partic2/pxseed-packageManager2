@@ -25,6 +25,7 @@ import { i18n } from './i18n'
 import { theme, btnIcon, textInputStyle, formLabelStyle, toggleStyle, primaryBtnStyle, secondaryBtnStyle, ghostBtnStyle, iconBtnStyle, menuItemStyle } from './theme'
 import { PackageLogStore, PackageLogWindow, describeRemoteSkipReason } from './operationlog'
 import { GitStatusWindow } from './gitstatus'
+import { ReposManagerWindow } from './reposmanager'
 import { enableFloatTaskListView } from './windowlist'
 import { PackageCard } from './packagecard'
 import { ProxySettingsFormFields } from './proxysettings'
@@ -136,6 +137,7 @@ class PackagePanel extends React.Component<{}, PackagePanelState> {
     private logCollectorTask: Task<any> | null = null
     private logWindowHandle: NewWindowHandle | null = null
     private gitStatusWindowHandle: NewWindowHandle | null = null
+    private reposManagerWindowHandle: NewWindowHandle | null = null
     private toastTimer: any = null
     constructor(props: any, ctx: any) {
         super(props, ctx)
@@ -218,6 +220,19 @@ class PackagePanel extends React.Component<{}, PackagePanelState> {
         this.gitStatusWindowHandle = handle
         handle.waitClose().then(() => {
             if (this.gitStatusWindowHandle === handle) this.gitStatusWindowHandle = null
+        })
+    }
+
+    async openReposManagerWindow() {
+        if (this.reposManagerWindowHandle != null) {
+            await this.reposManagerWindowHandle.activate()
+            return
+        }
+        let handle = await openNewWindow(<ReposManagerWindow />,
+            { title: i18n.reposManagerTitle, layoutHint: persistentName + '.reposManager' })
+        this.reposManagerWindowHandle = handle
+        handle.waitClose().then(() => {
+            if (this.reposManagerWindowHandle === handle) this.reposManagerWindowHandle = null
         })
     }
 
@@ -340,6 +355,7 @@ class PackagePanel extends React.Component<{}, PackagePanelState> {
     }
 
     async upgrade(pkgName: string) {
+        if ((await confirm(`${i18n.confirmUpgrade} ${pkgName}?`)) !== 'ok') return
         this.setStatus(i18n.upgrading)
         try {
             await this.runOperation('UPGRADE ' + pkgName, (registry) => registry.upgradePackage!(pkgName))
@@ -801,6 +817,7 @@ import2env('partic2/packageManager/registry');`,
                 children: [
                     { icon: 'refresh-cw.svg', label: i18n.syncRemotes, run: () => this.syncGitRemotes(), group: 0 },
                     { icon: 'eye.svg', label: i18n.gitStatus, run: () => this.openGitStatusWindow(), group: 0 },
+                    { icon: 'settings.svg', label: i18n.manageRepos, run: () => this.openReposManagerWindow(), group: 0 },
                 ]
             },
             { icon: 'terminal.svg', label: i18n.viewLog, run: () => this.openLogWindow(), group: 3, enabledWhileBusy: true },

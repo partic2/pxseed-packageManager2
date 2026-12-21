@@ -1,5 +1,5 @@
 import { ArrayBufferConcat, assert, requirejs, sleep } from 'partic2/jsutils1/base'
-import { GetPersistentConfig, getWWWRoot, SavePersistentConfig } from 'partic2/jsutils1/webutils'
+import { defaultHttpClient, GetPersistentConfig, getWWWRoot, SavePersistentConfig } from 'partic2/jsutils1/webutils'
 import { ExtendStreamReader } from 'partic2/CodeRunner/jsutils2'
 import { defaultGitClient } from 'partic2/packageManager/pkgfetcher'
 import { easyCallRemoteJsonFunction, getPersistentRegistered, ServerHostRpcName } from 'partic2/pxprpcClient/registry'
@@ -481,4 +481,164 @@ export async function inspectPackageGitStatus(pkgNames: string[]): Promise<Packa
         }
     }
     return results
+}
+
+// ---------------------------------------------------------------------------
+// RepositoriesRegistry management
+// ---------------------------------------------------------------------------
+export interface ScopeRepoConfig {
+    scope: string
+    //Url templates in priority order, the first one is tried first.
+    repos: string[]
+}
+
+export interface RepoHostProbeResult {
+    template: string
+    //Expanded url and origin used for the probe, undefined when the template is invalid.
+    url?: string
+    origin?: string
+    ok: boolean
+    latencyMs?: number
+    statusCode?: number
+    error?: string
+}
+
+export interface ScopeRepoProbeResult {
+    scope: string
+    //Probe result of each repository, aligned with the probed repository list.
+    probes: RepoHostProbeResult[]
+    //Repositories reordered by probe result: reachable hosts first, faster ones first.
+    suggested: string[]
+    //True when the suggested order differs from the probed order.
+    changed: boolean
+    //True when the suggested order has been persisted.
+    saved: boolean
+}
+
+//Timeout of one host probe, a host that does not answer in time is treated as unreachable.
+const repoProbeTimeoutMs = 8000
+
+async function getRepositoriesRegistry() {
+    let { RepositoriesRegistry } = await import('partic2/packageManager/registry')
+    return RepositoriesRegistry
+}
+
+export async function listRepoScopes(): Promise<ScopeRepoConfig[]> {
+    let repositoryRegistry = await getRepositoriesRegistry()
+    let cfg = await repositoryRegistry.ensureRepoCfg()
+    let scopes = cfg.repositories?.scope ?? {}
+    return Object.keys(scopes).sort().map(scope => {
+        return { scope, repos: (scopes[scope] ?? []).slice() }
+    })
+}
+
+//Replace the whole repository list of a scope, order is the priority.
+export async function setScopeRepos(scope: string, repos: string[]): Promise<ScopeRepoConfig[]> {
+    scope = scope.trim()
+    assert(scope !== '', 'Scope name is required.')
+    assert(scope.indexOf('/') < 0, 'Scope name should not contain "/".')
+    let clean: string[] = []
+    for (let t1 of repos) {
+        let t2 = String(t1).trim()
+        if (t2 === '' || clean.includes(t2)) continue
+        clean.push(t2)
+    }
+    let repositoryRegistry = await getRepositoriesRegistry()
+    await repositoryRegistry.setScopeRepo(scope, clean)
+    return await listRepoScopes()
+}
+
+//Expand the template with a placeholder package name, so the host can be tested
+//without knowing a real package in this scope.
+function repoProbeTarget(template: string, scope: string) {
+    let url = expandRepoUrlTemplate(String(template).trim(), scope + '/probe')
+    if (url == null || url.trim() === '') return null
+    try {
+        let parsed = new URL(url.trim())
+        if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null
+        return { url: url.trim(), origin: parsed.origin }
+    } catch (err) {
+        return null
+    }
+}
+
+//One http request is enough to know whether the host is reachable from the server.
+async function probeOneRepoHost(template: string, scope: string): Promise<RepoHostProbeResult> {
+    let target = repoProbeTarget(template, scope)
+    if (target == null) return { template, ok: false, error: 'invalid-repository-url' }
+    let controller = new AbortController()
+    let timer = setTimeout(() => controller.abort(), repoProbeTimeoutMs)
+    let startedAt = Date.now()
+    try {
+        let resp = await defaultHttpClient.fetch(target.origin + '/', { method: 'GET', signal: controller.signal })
+        let latencyMs = Date.now() - startedAt
+        //Any http answer means the host is reachable, the body is not needed.
+        try {
+            resp.body?.cancel().catch(() => { })
+        } catch (err) { }
+        return { template, url: target.url, origin: target.origin, ok: true, latencyMs, statusCode: resp.status }
+    } catch (err: any) {
+        return {
+            template, url: target.url, origin: target.origin, ok: false,
+            latencyMs: Date.now() - startedAt, error: err?.message ?? String(err)
+        }
+    } finally {
+        clearTimeout(timer)
+    }
+}
+
+function reorderByProbeResult(repos: string[], probes: RepoHostProbeResult[]) {
+    let latencyOf = new Map<string, number>()
+    probes.forEach((t1, idx) => {
+        if (t1.ok) latencyOf.set(repos[idx], t1.latencyMs ?? Number.MAX_SAFE_INTEGER)
+    })
+    return repos.map((t1, idx) => {
+        return { repo: t1, idx, latency: latencyOf.get(t1) }
+    }).sort((a, b) => {
+        if (a.latency != undefined && b.latency == undefined) return -1
+        if (a.latency == undefined && b.latency != undefined) return 1
+        if (a.latency != undefined && b.latency != undefined && a.latency !== b.latency) {
+            return a.latency - b.latency
+        }
+        return a.idx - b.idx
+    }).map(t1 => t1.repo)
+}
+
+//Probe every distinct host of the scope repositories concurrently and suggest an
+//order with reachable and faster repositories first.
+export async function probeScopeRepos(scope: string, repos?: string[]): Promise<ScopeRepoProbeResult> {
+    let repoList: string[] = []
+    for (let t1 of repos ?? (await listRepoScopes()).find(t2 => t2.scope === scope)?.repos ?? []) {
+        let t2 = String(t1).trim()
+        if (t2 === '' || repoList.includes(t2)) continue
+        repoList.push(t2)
+    }
+    let probes = new Map<string, Promise<RepoHostProbeResult>>()
+    for (let t1 of repoList) {
+        let target = repoProbeTarget(t1, scope)
+        if (target == null || probes.has(target.origin)) continue
+        probes.set(target.origin, probeOneRepoHost(t1, scope))
+    }
+    let probeByOrigin = new Map<string, RepoHostProbeResult>()
+    await Promise.all(Array.from(probes.entries()).map(async (entry) => {
+        probeByOrigin.set(entry[0], await entry[1])
+    }))
+    let results: RepoHostProbeResult[] = repoList.map(t1 => {
+        let target = repoProbeTarget(t1, scope)
+        if (target == null) return { template: t1, ok: false, error: 'invalid-repository-url' }
+        let originResult = probeByOrigin.get(target.origin)!
+        return { ...originResult, template: t1, url: target.url, origin: target.origin }
+    })
+    let suggested = reorderByProbeResult(repoList, results)
+    let changed = suggested.some((t1, idx) => t1 !== repoList[idx])
+    return { scope, probes: results, suggested, changed, saved: false }
+}
+
+//Probe the scope repositories, then persist them ordered by reachable latency.
+export async function optimizeScopeRepoOrder(scope: string, repos?: string[]): Promise<ScopeRepoProbeResult> {
+    let result = await probeScopeRepos(scope, repos)
+    let repositoryRegistry = await getRepositoriesRegistry()
+    await repositoryRegistry.setScopeRepo(scope.trim(), result.suggested)
+    result.saved = true
+    return result
 }
