@@ -230,7 +230,7 @@ export class StyledWindow<Props> extends WorkspaceWindowComponent<Props>{
     renderContent(){
         return <div
             className={this.borderless?windowCss.borderlessWindowContentDiv:css.content}
-            ref={this.rref.contentDiv}>
+            ref={this.reactContainer}>
                 {this.errorOccured==null?this.children:<pre style={{backgroundColor:'white',color:'black'}}>
                     {this.errorOccured.message}
                     {this.errorOccured.stack}
@@ -275,7 +275,7 @@ export class StyledWindow<Props> extends WorkspaceWindowComponent<Props>{
                     this.borderless?null:css.window
                 ].filter(v=>v!=null).join(' ')}
                 style={windowDivStyle}
-                ref={this.rref.container}
+                ref={this.reactContainer}
                 onPointerDown={()=>{
                     if(this.activateTime>=0 && !this.disableUserInputActivate)
                         this.activate()

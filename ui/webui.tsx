@@ -1140,7 +1140,7 @@ export async function main(cmd: string) {
         config = await GetPersistentConfig(persistentName)
         ensureRootWindowContainer()
         if (config.mobileMode == undefined) {
-            let windowWidth = (await (await rootWindowGroup.waitValid()).container.waitValid()).offsetWidth
+            let windowWidth = (await (await rootWindowGroup.waitValid()).reactContainer.waitValid()).offsetWidth
             config.mobileMode = windowWidth < 800
         }
         if (config.mobileMode) {
