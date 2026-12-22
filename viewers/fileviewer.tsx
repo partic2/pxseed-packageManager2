@@ -281,6 +281,7 @@ export class FileExplorer extends JsxClassComponent<{
         this.bookmarkFsId = getFileSystemId(this.props.fs)
         this.loadBookmarksFromConfig()
         try {
+            await this.props.fs.ensureInited()
             await this.openPath(this.initPath ?? '')
         } catch (err: any) {
             throwIfAbortError(err)

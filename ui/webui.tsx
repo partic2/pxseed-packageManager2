@@ -3,9 +3,9 @@ import { ReactRefEx, css } from 'partic2/pComponentUi/domui'
 import { bindToRemoteRpcTask, easyCallRemoteJsonFunction, getPersistentRegistered, importRemoteModule, ServerHostWorker1Rpc, ServerHostWorker1RpcName } from 'partic2/pxprpcClient/registry'
 import { GenerateRandomString, LogHandlerArg0, Task, assert, requirejs, sleep, throwIfAbortError } from 'partic2/jsutils1/base'
 import { GetPersistentConfig, getResourceManager, path, RequestDownload, SavePersistentConfig, selectFile, useDeviceWidth } from 'partic2/jsutils1/webutils'
-import { promptWithForm, SimpleReactForm1, ValueCheckBox } from 'partic2/pComponentUi/input'
+import { promptWithForm, ReactEventTarget, SimpleReactForm1, ValueCheckBox } from 'partic2/pComponentUi/input'
 import { alert, confirm, prompt, ensureRootWindowContainer, rootWindowGroup } from 'partic2/pComponentUi/window'
-import { Singleton, utf8conv } from 'partic2/CodeRunner/jsutils2'
+import { Singleton } from 'partic2/CodeRunner/jsutils2'
 import { setPackageManagerWebuiEntry } from 'partic2/packageManager/webui'
 
 var registryModuleName = 'partic2/packageManager/registry'
@@ -68,6 +68,148 @@ async function getRemoteFileSystem() {
     let fs = await remoteFs.get()
     assert(fs != undefined, 'Server does not provide file system access.')
     return fs
+}
+
+class PackagePicker extends React.Component<{ allPackages: PxseedConfig[], alreadySelected: string[] }, { filter: string }> {
+    filter = ''
+    selected = new Set<string>()
+
+    getSelected() {
+        return Array.from(this.selected)
+    }
+
+    toggle(name: string) {
+        if (this.selected.has(name)) {
+            this.selected.delete(name)
+        } else {
+            this.selected.add(name)
+        }
+        this.setState({})
+    }
+
+    render() {
+        let filter = this.filter.trim().toLowerCase()
+        let list = this.props.allPackages.filter(t1 => {
+            if (filter === '') return true
+            return t1.name.toLowerCase().includes(filter)
+                || String(t1.description ?? '').toLowerCase().includes(filter)
+        })
+        return <div style={{ padding: '10px', width: '460px', maxWidth: '80vw' }}>
+            <input type='text' value={this.filter} placeholder={i18n.filterPackages}
+                onInput={(e: any) => { this.filter = e.currentTarget.value; this.setState({}) }}
+                style={{ ...textInputStyle, marginBottom: '8px' }} />
+            <div style={{
+                border: '1px solid ' + theme.border, borderRadius: theme.radiusSm,
+                maxHeight: '50vh', overflow: 'auto',
+            }}>
+                {list.length === 0
+                    ? <div style={{ padding: '12px', fontSize: '13px', color: theme.textMuted }}>{i18n.noPackages}</div>
+                    : list.map(t1 => {
+                        let already = this.props.alreadySelected.includes(t1.name)
+                        let checked = already || this.selected.has(t1.name)
+                        return <label key={t1.name} style={{
+                            display: 'flex', alignItems: 'flex-start', gap: '8px',
+                            padding: '6px 10px', cursor: already ? 'default' : 'pointer',
+                            opacity: already ? 0.6 : 1,
+                            borderBottom: '1px solid ' + theme.border,
+                        }}>
+                            <input type='checkbox' checked={checked} disabled={already}
+                                onChange={() => { if (!already) this.toggle(t1.name) }}
+                                style={{ marginTop: '2px' }} />
+                            <div style={{ flexGrow: 1, minWidth: 0 }}>
+                                <div style={{ fontSize: '13px', wordBreak: 'break-all' }}>
+                                    {t1.name}{already ? ` (${i18n.alreadySelected})` : ''}
+                                </div>
+                                {t1.description
+                                    ? <div style={{ fontSize: '11px', color: theme.textMuted }}>{t1.description}</div>
+                                    : null}
+                            </div>
+                        </label>
+                    })
+                }
+            </div>
+        </div>
+    }
+}
+
+async function openPackagePicker(allPackages: PxseedConfig[], alreadySelected: string[]): Promise<string[] | null> {
+    let pickerRef = new ReactRefEx<PackagePicker>()
+    let dlg = await prompt(<PackagePicker ref={pickerRef} allPackages={allPackages} alreadySelected={alreadySelected} />, i18n.pickPackages)
+    let response = await dlg.response.get()
+    let result: string[] | null = null
+    if (response === 'ok') {
+        let picker = await pickerRef.waitValid()
+        result = picker.getSelected()
+    }
+    dlg.close()
+    return result
+}
+
+class PackageNameListInput extends ReactEventTarget<{ allPackages: PxseedConfig[] }> {
+    selected: string[] = []
+
+    get value(): string[] {
+        return [...this.selected]
+    }
+
+    set value(v: any) {
+        let list: string[] = []
+        if (Array.isArray(v)) {
+            list = v.map(t1 => String(t1).trim()).filter(t1 => t1 !== '')
+        } else if (typeof v === 'string') {
+            list = v.split(/\r?\n/).map(t1 => t1.trim()).filter(t1 => t1 !== '')
+        }
+        this.selected = Array.from(new Set(list))
+        this.setState({})
+    }
+
+    async addPackages() {
+        let picked = await openPackagePicker(this.props.allPackages, this.selected)
+        if (picked != null && picked.length > 0) {
+            this.selected = Array.from(new Set([...this.selected, ...picked]))
+            this.setState({})
+            this.dispatchEvent(new Event('change'))
+        }
+    }
+
+    removePackage(name: string) {
+        this.selected = this.selected.filter(t1 => t1 !== name)
+        this.setState({})
+        this.dispatchEvent(new Event('change'))
+    }
+
+    render() {
+        return <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <button type='button' style={secondaryBtnStyle} onClick={() => this.addPackages()}>
+                    <img src={getIconUrl('plus.svg')} style={btnIcon} />{i18n.addPackages}
+                </button>
+                <span style={{ fontSize: '12px', color: theme.textMuted }}>
+                    {i18n.selectedPackages}: {this.selected.length}
+                </span>
+            </div>
+            <div style={{
+                border: '1px solid ' + theme.border, borderRadius: theme.radiusSm,
+                maxHeight: '220px', overflow: 'auto',
+            }}>
+                {this.selected.length === 0
+                    ? <div style={{ padding: '10px', fontSize: '12px', color: theme.textMuted }}>{i18n.noSelectedPackages}</div>
+                    : this.selected.map(name => (
+                        <div key={name} style={{
+                            display: 'flex', alignItems: 'center', gap: '8px',
+                            padding: '5px 8px', borderBottom: '1px solid ' + theme.border,
+                        }}>
+                            <span style={{ flexGrow: 1, fontSize: '13px', wordBreak: 'break-all' }}>{name}</span>
+                            <button type='button' style={iconBtnStyle} title={i18n.removePackage}
+                                onClick={() => this.removePackage(name)}>
+                                <img src={getIconUrl('x.svg')} style={btnIcon} />
+                            </button>
+                        </div>
+                    ))
+                }
+            </div>
+        </div>
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -367,23 +509,170 @@ class PackagePanel extends React.Component<{}, PackagePanelState> {
         }
     }
 
-    async exportPackagesInstallation() {
-        const registry = await remoteModule.registry.get()
-        let result = await registry.exportPackagesInstallation!()
-        RequestDownload(new TextEncoder().encode(JSON.stringify(result, undefined, 2)), 'packages-export.txt')
+    private async pickServerPath(form1: any, fieldName: string, mode: 'file' | 'folder', title: string) {
+        try {
+            let fs = await getRemoteFileSystem()
+            let { openFilePickerWindow, fileIdProp } = await import('../viewers/fileviewer')
+            let anyFs = fs as any
+            if (anyFs[fileIdProp] == undefined) anyFs[fileIdProp] = 'pxprpc:' + location.origin
+            let ref = form1.getRefForInput(fieldName)
+            let current = String((ref.current as any)?.value ?? '').trim()
+            let startPath = ''
+            if (current !== '') {
+                let normalized = current.replace(/\\/g, '/')
+                let idx = normalized.lastIndexOf('/')
+                let dir = idx >= 0 ? normalized.substring(0, idx) : ''
+                if (dir !== '' && (dir.startsWith('/') || /^[a-zA-Z]:\//.test(dir))) {
+                    if (/^[a-zA-Z]:\//.test(dir)) dir = '/' + dir
+                    startPath = dir
+                }
+            }
+            if (startPath === '') {
+                startPath = await easyCallRemoteJsonFunction(ServerHostWorker1Rpc, 'partic2/CodeRunner/JsEnviron', 'getSimpleFileSysteNormalizedWWWRoot', [])
+            }
+            let picked = await openFilePickerWindow({ fs, mode, title, initPath: startPath })
+            if (picked != null && picked !== '') {
+                if (ref.current != null) (ref.current as any).value = picked
+            }
+        } catch (err: any) {
+            throwIfAbortError(err)
+            await alert('Failed: ' + (err?.message ?? String(err)), i18n.error)
+        }
     }
 
-    async importPackagesInstallation() {
-        let selected = await selectFile()
-        if (selected != null && selected.length > 0) {
-            let registry = await remoteModule.registry.get()
+    async exportPackagesArchive() {
+        let allPackages: PxseedConfig[] = []
+        try {
+            const registry = await remoteModule.registry.get()
+            allPackages = await registry.listPackagesArray('')
+            allPackages.sort((a, b) => a.name.localeCompare(b.name))
+        } catch (err: any) {
+            throwIfAbortError(err)
+            this.reportFailure(err)
+            return
+        }
+        let lastInput = { packages: [] as string[], browserDownload: false, filePath: '' }
+        while (true) {
+            let input = await promptWithForm(<SimpleReactForm1>{(form1) => {
+                return <div className={css.flexColumn} style={{ padding: '10px', minWidth: '420px', maxWidth: '80vw' }}>
+                    <div style={{ fontSize: '12px', color: theme.textMuted, lineHeight: '1.5', marginBottom: '6px' }}>
+                        {i18n.exportPackagesHint}
+                    </div>
+                    <PackageNameListInput allPackages={allPackages} ref={form1.getRefForInput('packages')} />
+                    <label style={{ display: 'flex', alignItems: 'center', gap: '8px', marginTop: '10px', cursor: 'pointer' }}>
+                        <ValueCheckBox ref={form1.getRefForInput('browserDownload')} />
+                        <span style={{ fontSize: '13px', color: theme.text }}>{i18n.browserDownload}</span>
+                    </label>
+                    <div style={formLabelStyle}>{i18n.saveFilePath}:</div>
+                    <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
+                        <input style={{ ...textInputStyle, flexGrow: 1 } as any} ref={form1.getRefForInput('filePath')} type='text' />
+                        <button type='button' style={secondaryBtnStyle}
+                            onClick={() => this.pickServerPath(form1, 'filePath', 'folder', i18n.pickArchiveFolder)}>
+                            <img src={getIconUrl('folder.svg')} style={btnIcon} />{i18n.browse}
+                        </button>
+                    </div>
+                    <div style={{ fontSize: '11px', color: theme.textMuted, marginTop: '4px' }}>{i18n.filePathHint}</div>
+                </div>
+            }}</SimpleReactForm1>, { title: i18n.exportPackageArchive, initialValue: lastInput })
+            if (input == null) return
+            lastInput = {
+                packages: Array.isArray(input.packages)
+                    ? input.packages.map((t1: any) => String(t1))
+                    : String(input.packages ?? '').split(/\r?\n/).map(t1 => t1.trim()).filter(t1 => t1 !== ''),
+                browserDownload: input.browserDownload === true,
+                filePath: String(input.filePath ?? ''),
+            }
+            let names = lastInput.packages
+            if (names.length === 0) {
+                await alert(i18n.packageNamesRequired, i18n.error)
+                continue
+            }
+            let filePath = lastInput.filePath.trim()
+            if (!lastInput.browserDownload && filePath === '') {
+                await alert(i18n.filePathRequired, i18n.error)
+                continue
+            }
             try {
-                registry.importPackagesInstallation!(
-                    JSON.parse(utf8conv(new Uint8Array(await selected.item(0)!.arrayBuffer())))
-                )
-                await this.refreshList()
+                this.setStatus(i18n.exporting)
+                if (lastInput.browserDownload) {
+                    let result = await this.runOperation<import('partic2/packageManager/registry').ExportPackagesArchiveResult>(
+                        'EXPORT PACKAGES', (registry) => registry.exportPackagesArchive!(names))
+                    RequestDownload(result.data as any, result.fileName)
+                    this.reportDone(i18n.exportDone)
+                } else {
+                    let result = await this.runOperation<import('partic2/packageManager/registry').ExportPackagesArchiveToFileResult>(
+                        'EXPORT PACKAGES', (registry) => registry.exportPackagesArchiveToFile!(names, filePath))
+                    this.reportDone(i18n.exportDone + ': ' + result.filePath)
+                }
+                return
             } catch (err: any) {
-                alert('Failed: ' + err.message)
+                throwIfAbortError(err)
+                this.setStatus(i18n.ready, 'idle')
+                await alert('Failed: ' + (err?.message ?? String(err)) + (err?.remoteStack ?? ''), i18n.error)
+            }
+        }
+    }
+
+    async importPackagesArchive() {
+        let lastInput = { browserUpload: false, filePath: '' }
+        while (true) {
+            let input = await promptWithForm(<SimpleReactForm1>{(form1) => {
+                return <div className={css.flexColumn} style={{ padding: '10px', minWidth: '420px', maxWidth: '80vw' }}>
+                    <div style={{ fontSize: '12px', color: theme.textMuted, lineHeight: '1.5', marginBottom: '6px' }}>
+                        {i18n.importPackagesHint}
+                    </div>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer' }}>
+                        <ValueCheckBox ref={form1.getRefForInput('browserUpload')} />
+                        <span style={{ fontSize: '13px', color: theme.text }}>{i18n.browserUpload}</span>
+                    </label>
+                    <div style={formLabelStyle}>{i18n.importFilePath}:</div>
+                    <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
+                        <input style={{ ...textInputStyle, flexGrow: 1 } as any} ref={form1.getRefForInput('filePath')} type='text' />
+                        <button type='button' style={secondaryBtnStyle}
+                            onClick={() => this.pickServerPath(form1, 'filePath', 'file', i18n.pickArchiveFile)}>
+                            <img src={getIconUrl('folder.svg')} style={btnIcon} />{i18n.browse}
+                        </button>
+                    </div>
+                    <div style={{ fontSize: '11px', color: theme.textMuted, marginTop: '4px' }}>{i18n.filePathHint}</div>
+                </div>
+            }}</SimpleReactForm1>, { title: i18n.importPackageArchive, initialValue: lastInput })
+            if (input == null) return
+            lastInput = {
+                browserUpload: input.browserUpload === true,
+                filePath: String(input.filePath ?? ''),
+            }
+            let filePath = lastInput.filePath.trim()
+            if (!lastInput.browserUpload && filePath === '') {
+                await alert(i18n.filePathRequired, i18n.error)
+                continue
+            }
+            try {
+                let data: Uint8Array | null = null
+                if (lastInput.browserUpload) {
+                    let selected = await selectFile()
+                    if (selected == null || selected.length === 0) return
+                    data = new Uint8Array(await selected.item(0)!.arrayBuffer())
+                }
+                this.setStatus(i18n.importing)
+                let result = lastInput.browserUpload
+                    ? await this.runOperation<import('partic2/packageManager/registry').ImportPackagesArchiveResult>(
+                        'IMPORT PACKAGES', (registry) => registry.importPackagesArchive!(data!))
+                    : await this.runOperation<import('partic2/packageManager/registry').ImportPackagesArchiveResult>(
+                        'IMPORT PACKAGES', (registry) => registry.importPackagesArchiveFromFile!(filePath))
+                await this.refreshList()
+                let installed = result?.installed?.length ?? 0
+                let failed = result?.failed ?? []
+                if (failed.length > 0) {
+                    this.reportFailure(new Error(installed + ' ok, ' + failed.length + ' failed: '
+                        + failed.map(t1 => t1.name + ': ' + t1.error).join('; ')))
+                } else {
+                    this.reportDone(i18n.importDone + ': ' + installed)
+                }
+                return
+            } catch (err: any) {
+                throwIfAbortError(err)
+                this.setStatus(i18n.ready, 'idle')
+                await alert('Failed: ' + (err?.message ?? String(err)) + (err?.remoteStack ?? ''), i18n.error)
             }
         }
     }
@@ -807,8 +1096,8 @@ import2env('partic2/packageManager/registry');`,
     //and the mobile "more" menu so both always expose the same entries.
     private toolbarActions(): ToolbarAction[] {
         return [
-            { icon: 'upload.svg', label: i18n.exportInstallation, run: () => this.exportPackagesInstallation(), group: 1 },
-            { icon: 'download-cloud.svg', label: i18n.importInstallation, run: () => this.importPackagesInstallation(), group: 1 },
+            { icon: 'upload.svg', label: i18n.exportPackageArchive, run: () => this.exportPackagesArchive(), group: 1 },
+            { icon: 'download-cloud.svg', label: i18n.importPackageArchive, run: () => this.importPackagesArchive(), group: 1 },
             { icon: 'zap.svg', label: i18n.upgradeCorePackages, run: () => this.upgradeCorePackages(), group: 2 },
             { icon: 'database.svg', label: i18n.updatePackageIndex, run: () => this.updatePackageIndex(), group: 2 },
             { icon: 'trash.svg', label: i18n.cleanPackageInstallCache, run: () => this.cleanPackageInstallCache(), group: 2 },

@@ -14,8 +14,31 @@ export let i18n = {
     upgrade: 'Upgrade',
     launch: 'Launch',
     createPackage: 'Create Package',
-    exportInstallation: 'Export',
-    importInstallation: 'Import',
+    exportPackageArchive: 'Export package archive',
+    importPackageArchive: 'Import package archive',
+    exportPackagesHint: 'Select packages to include.',
+    addPackages: 'Add packages',
+    selectedPackages: 'Selected packages',
+    noSelectedPackages: 'No packages selected.',
+    pickPackages: 'Select packages',
+    filterPackages: 'Filter packages...',
+    removePackage: 'Remove',
+    alreadySelected: 'selected',
+    importPackagesHint: 'Choose a package archive (.pxpack) from the server or upload one from the browser, then install offline.',
+    saveFilePath: 'Save to server file path',
+    importFilePath: 'Load from server file path',
+    browserDownload: 'Use browser download',
+    browserUpload: 'Use browser upload',
+    filePathHint: 'Absolute path in the server file system, e.g. /D:/path/archive.pxpack. Selecting a folder saves with an auto-generated archive name.',
+    browse: 'Browse',
+    pickArchiveFolder: 'Select output folder',
+    pickArchiveFile: 'Select package archive',
+    packageNamesRequired: 'Please select at least one package.',
+    filePathRequired: 'Please enter a file path or choose browser transfer.',
+    exporting: 'Exporting...',
+    importing: 'Importing...',
+    exportDone: 'Packages exported',
+    importDone: 'Packages imported',
     upgradeCorePackages: 'Upgrade Core',
     cleanPackageInstallCache: 'Clean Cache',
     updatePackageIndex: 'Update Index',
@@ -146,8 +169,31 @@ if (language.get().split('-').includes('zh')) {
     i18n.upgrade = '升级'
     i18n.launch = '启动'
     i18n.createPackage = '创建包'
-    i18n.exportInstallation = '导出'
-    i18n.importInstallation = '导入'
+    i18n.exportPackageArchive = '导出包归档'
+    i18n.importPackageArchive = '导入包归档'
+    i18n.exportPackagesHint = '选择要导出的包。'
+    i18n.addPackages = '添加包'
+    i18n.selectedPackages = '已选择的包'
+    i18n.noSelectedPackages = '尚未选择包。'
+    i18n.pickPackages = '选择包'
+    i18n.filterPackages = '筛选包名或描述...'
+    i18n.removePackage = '移除'
+    i18n.alreadySelected = '已选择'
+    i18n.importPackagesHint = '从服务器选择包归档（.pxpack），或从浏览器上传，然后离线安装。'
+    i18n.saveFilePath = '保存到服务器文件路径'
+    i18n.importFilePath = '从服务器文件路径导入'
+    i18n.browserDownload = '使用浏览器下载'
+    i18n.browserUpload = '使用浏览器上传'
+    i18n.filePathHint = '服务器文件系统中的绝对路径，例如 /D:/path/archive.pxpack。选择文件夹时自动生成归档文件名。'
+    i18n.browse = '浏览'
+    i18n.pickArchiveFolder = '选择输出文件夹'
+    i18n.pickArchiveFile = '选择包归档文件'
+    i18n.packageNamesRequired = '请至少选择一个包。'
+    i18n.filePathRequired = '请输入文件路径，或选择使用浏览器传输。'
+    i18n.exporting = '正在导出...'
+    i18n.importing = '正在导入...'
+    i18n.exportDone = '导出完成'
+    i18n.importDone = '导入完成'
     i18n.upgradeCorePackages = '升级核心'
     i18n.cleanPackageInstallCache = '清理缓存'
     i18n.updatePackageIndex = '更新索引'
