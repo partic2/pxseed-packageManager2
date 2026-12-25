@@ -165,6 +165,7 @@ export class FileExplorer extends JsxClassComponent<{
     bookmarkFsId: string = 'default'
     reactFilterInput= new ReactRefEx<HTMLInputElement>()
     reactPathInput= new ReactRefEx<HTMLInputElement>()
+    reactBreadcrumb= new ReactRefEx<HTMLDivElement>()
     reactRoot= new ReactRefEx<HTMLDivElement>()
     private resizeObserver: ResizeObserver | null = null
     clipboard = { paths: [] as string[], mode: 'copy' as 'copy' | 'cut' }
@@ -324,9 +325,11 @@ export class FileExplorer extends JsxClassComponent<{
         }
         let restoreFocus = this.filterFocused || (this.filterBlurTime > 0 && Date.now() - this.filterBlurTime < 600)
         this.setState({ currPath: p, children, selected: new Set(), filter: '' }, () => {
-            if (restoreFocus) {
-                requestAnimationFrame(() => this.reactFilterInput.current?.focus())
-            }
+            requestAnimationFrame(() => {
+                let el = this.reactBreadcrumb.current
+                if (el != null) el.scrollLeft = el.scrollWidth
+                if (restoreFocus) this.reactFilterInput.current?.focus()
+            })
         })
         this.lastClickedPath = null
     }
@@ -349,7 +352,12 @@ export class FileExplorer extends JsxClassComponent<{
     }
 
     cancelEditPath() {
-        this.setState({ pathEditing: false })
+        this.setState({ pathEditing: false }, () => {
+            requestAnimationFrame(() => {
+                let el = this.reactBreadcrumb.current
+                if (el != null) el.scrollLeft = el.scrollWidth
+            })
+        })
     }
 
     async jumpToPath() {
@@ -745,12 +753,15 @@ export class FileExplorer extends JsxClassComponent<{
         let p = this.currPath
         let parts = p === '' ? [] : p.split('/').filter(Boolean)
         return (
-            <div className={css.flexRow} style={{ alignItems: 'center', gap: '2px', flexWrap: 'wrap', fontSize: '13px' }}>
+            <div ref={this.reactBreadcrumb} className={css.flexRow} style={{
+                alignItems: 'center', gap: '2px', flexWrap: 'nowrap', whiteSpace: 'nowrap',
+                fontSize: '13px', overflowX: 'auto', overflowY: 'hidden', minWidth: 0,
+            }}>
                 <a href="javascript:;" onClick={() => this.openPath('')} style={crumbStyle}>{i18n.root}</a>
                 {parts.map((part, i) => {
                     let subPath = '/' + parts.slice(0, i + 1).join('/')
                     return [
-                        <span key={'sep' + i} style={{ color: theme.textFaint }}>/</span>,
+                        <span key={'sep' + i} style={{ color: theme.textFaint, flexShrink: 0 }}>/</span>,
                         <a key={i} href="javascript:;" onClick={() => this.openPath(subPath)} style={crumbStyle}>{part}</a>,
                     ]
                 })}
@@ -1082,14 +1093,6 @@ export class FileExplorer extends JsxClassComponent<{
                         background: theme.cardBg, borderBottom: '1px solid ' + theme.border,
                     }}>
                         <div style={{ flexGrow: 1, minWidth: 0 }}>{this.renderBreadcrumb()}</div>
-                        <button
-                            onClick={() => this.toggleBookmark()}
-                            style={this.isBookmarked(this.currPath)
-                                ? { ...toolBtn, background: theme.primarySoft, borderColor: theme.primary } : toolBtn}
-                            title={this.isBookmarked(this.currPath) ? i18n.removeBookmark : i18n.addBookmark}
-                        >
-                            <img src={getIconUrl('star.svg')} style={icon16} />
-                        </button>
                         <button onClick={() => this.startEditPath()} style={toolBtn} title={i18n.editPath}>
                             <img src={getIconUrl('edit-3.svg')} style={icon16} />
                         </button>
@@ -1172,11 +1175,6 @@ export class FileExplorer extends JsxClassComponent<{
             items.push({ label: i18n.copy, icon: 'copy.svg', action: () => { this.doCopy(); this.closeContextMenu() } })
             items.push({ label: i18n.cut, icon: 'scissors.svg', action: () => { this.doCut(); this.closeContextMenu() } })
             items.push({ label: i18n.copyPath, icon: 'link.svg', action: () => { this.doCopyPath(cm.targetPath!); this.closeContextMenu() } })
-            if (!isFile) items.push({
-                label: this.isBookmarked(cm.targetPath!) ? i18n.removeBookmark : i18n.addBookmark,
-                icon: 'star.svg',
-                action: () => { this.toggleBookmark(cm.targetPath!); this.closeContextMenu() },
-            })
             items.push({ separator: true } as any)
             items.push({ label: i18n.rename, icon: 'edit-2.svg', action: () => { this.closeContextMenu(); this.doRename() } })
             if (isFile) items.push({ label: i18n.download, icon: 'download.svg', action: () => { this.doDownload(cm.targetPath!); this.closeContextMenu() } })
@@ -1189,11 +1187,6 @@ export class FileExplorer extends JsxClassComponent<{
             items.push({ label: i18n.selectAll, icon: 'check-square.svg', action: () => { this.doSelectAll(); this.closeContextMenu() } })
             items.push({ separator: true } as any)
             items.push({ label: i18n.refresh, icon: 'refresh-cw.svg', action: () => { this.doRefresh(); this.closeContextMenu() } })
-            items.push({
-                label: this.isBookmarked(this.currPath) ? i18n.removeBookmark : i18n.addBookmark,
-                icon: 'star.svg',
-                action: () => { this.toggleBookmark(); this.closeContextMenu() },
-            })
         }
         return (
             <ContextMenu x={cm.x} y={cm.y} items={items} onClose={() => this.closeContextMenu()} />
@@ -1216,6 +1209,7 @@ function getHandlerIcon(title: string): Parameters<typeof getIconUrl>[0] {
 
 const crumbStyle: React.CSSProperties = {
     padding: '2px 6px', borderRadius: '4px', color: theme.primary, textDecoration: 'none', fontSize: '13px',
+    flexShrink: 0, whiteSpace: 'nowrap',
 } as any
 
 const toolBtn: React.CSSProperties = {
