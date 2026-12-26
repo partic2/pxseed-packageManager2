@@ -108,7 +108,7 @@ export let i18n = {
     exitingServer: 'Exiting server...',
     serverExited: 'Server exited',
     syncRemotes: 'Sync Git Remotes',
-    syncRemotesHint: 'Set the git remotes of each selected package repository to match the repositories registered for its scope in RepositoriesRegistry. Remotes that are not registered will be removed.',
+    syncRemotesHint: 'Set the git remotes of each selected package repository to match the repositories registered for its scope in PackageDatabases. Remotes that are not registered will be removed.',
     syncingRemotes: 'Syncing git remotes...',
     checkingRemotes: 'Checking git remotes...',
     syncRemotesNone: 'No package git repository with registered repositories was found.',
@@ -263,7 +263,7 @@ if (language.get().split('-').includes('zh')) {
     i18n.exitingServer = '正在退出服务端...'
     i18n.serverExited = '服务端已退出'
     i18n.syncRemotes = '同步 Git Remote'
-    i18n.syncRemotesHint = '将所选包源码仓库的 git remote 调整为当前 RepositoriesRegistry 中该包所属 scope 的仓库地址，未在其中的 remote 会被删除。'
+    i18n.syncRemotesHint = '将所选包源码仓库的 git remote 调整为当前 PackageDatabases 中该包所属 scope 的仓库地址，未在其中的 remote 会被删除。'
     i18n.syncingRemotes = '正在同步 git remote...'
     i18n.checkingRemotes = '正在检查 git remote...'
     i18n.syncRemotesNone = '没有找到可同步的包（需要是 git 仓库且所属 scope 已登记仓库）。'

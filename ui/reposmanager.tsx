@@ -21,7 +21,7 @@ type ScopeRepoConfig = import('../registry').ScopeRepoConfig
 type RepoHostProbeResult = import('../registry').RepoHostProbeResult
 
 // ---------------------------------------------------------------------------
-// RepositoriesRegistry management
+// PackageDatabases repository scope management
 // ---------------------------------------------------------------------------
 //Edits the repository url templates of each scope, the order of the list is the
 //priority used when a package is resolved.

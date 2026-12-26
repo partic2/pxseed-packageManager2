@@ -258,11 +258,11 @@ async function getSourceDirOfPackage(pkgName: string) {
     return path.join(wwwroot, '..', 'source', ...pkgName.split('/'))
 }
 
-//Repository urls registered for the package scope in the current RepositoriesRegistry.
+//Repository urls registered for the package scope in PackageDatabases.
 async function getPackageRepositoryUrls(pkgName: string) {
-    let { RepositoriesRegistry } = await import('partic2/packageManager/registry')
+    let { PackageDatabases } = await import('partic2/packageManager/registry')
     let scope = pkgName.split('/')[0]
-    let templates = await RepositoriesRegistry.getScopeRepo(scope)
+    let templates = await PackageDatabases.getScopeRepo(scope)
     if (templates == null) return []
     let urls = templates.map(t1 => expandRepoUrlTemplate(t1, pkgName)).filter((t1): t1 is string => t1 != null)
     return Array.from(new Set(urls.filter(t1 => t1 !== '')))
@@ -363,7 +363,7 @@ async function syncOnePackageGitRemotes(pkgName: string): Promise<PackageGitRemo
 }
 
 //Align the git remotes of each package git repository with the repositories
-//registered in the current RepositoriesRegistry for the package scope.
+//registered in PackageDatabases for the package scope.
 export async function syncPackageGitRemotes(pkgNames: string[]): Promise<PackageGitRemoteSyncResult[]> {
     let results: PackageGitRemoteSyncResult[] = []
     for (let pkgName of pkgNames) {
@@ -484,7 +484,7 @@ export async function inspectPackageGitStatus(pkgNames: string[]): Promise<Packa
 }
 
 // ---------------------------------------------------------------------------
-// RepositoriesRegistry management
+// PackageDatabases repository scope management
 // ---------------------------------------------------------------------------
 export interface ScopeRepoConfig {
     scope: string
@@ -518,18 +518,18 @@ export interface ScopeRepoProbeResult {
 //Timeout of one host probe, a host that does not answer in time is treated as unreachable.
 const repoProbeTimeoutMs = 8000
 
-async function getRepositoriesRegistry() {
-    let { RepositoriesRegistry } = await import('partic2/packageManager/registry')
-    return RepositoriesRegistry
+async function getPackageDatabases() {
+    let { PackageDatabases } = await import('partic2/packageManager/registry')
+    return PackageDatabases
 }
 
 export async function listRepoScopes(): Promise<ScopeRepoConfig[]> {
-    let repositoryRegistry = await getRepositoriesRegistry()
-    let cfg = await repositoryRegistry.ensureRepoCfg()
-    let scopes = cfg.repositories?.scope ?? {}
-    return Object.keys(scopes).sort().map(scope => {
-        return { scope, repos: (scopes[scope] ?? []).slice() }
-    })
+    let repositoryRegistry = await getPackageDatabases()
+    let result: ScopeRepoConfig[] = []
+    for await (let item of repositoryRegistry.iterateScopes()) {
+        result.push(item)
+    }
+    return result
 }
 
 //Replace the whole repository list of a scope, order is the priority.
@@ -543,7 +543,7 @@ export async function setScopeRepos(scope: string, repos: string[]): Promise<Sco
         if (t2 === '' || clean.includes(t2)) continue
         clean.push(t2)
     }
-    let repositoryRegistry = await getRepositoriesRegistry()
+    let repositoryRegistry = await getPackageDatabases()
     await repositoryRegistry.setScopeRepo(scope, clean)
     return await listRepoScopes()
 }
@@ -607,8 +607,13 @@ function reorderByProbeResult(repos: string[], probes: RepoHostProbeResult[]) {
 //Probe every distinct host of the scope repositories concurrently and suggest an
 //order with reachable and faster repositories first.
 export async function probeScopeRepos(scope: string, repos?: string[]): Promise<ScopeRepoProbeResult> {
+    let sourceRepos = repos
+    if (sourceRepos == undefined) {
+        let repositoryRegistry = await getPackageDatabases()
+        sourceRepos = await repositoryRegistry.getScopeRepo(scope.trim()) ?? []
+    }
     let repoList: string[] = []
-    for (let t1 of repos ?? (await listRepoScopes()).find(t2 => t2.scope === scope)?.repos ?? []) {
+    for (let t1 of sourceRepos) {
         let t2 = String(t1).trim()
         if (t2 === '' || repoList.includes(t2)) continue
         repoList.push(t2)
@@ -637,7 +642,7 @@ export async function probeScopeRepos(scope: string, repos?: string[]): Promise<
 //Probe the scope repositories, then persist them ordered by reachable latency.
 export async function optimizeScopeRepoOrder(scope: string, repos?: string[]): Promise<ScopeRepoProbeResult> {
     let result = await probeScopeRepos(scope, repos)
-    let repositoryRegistry = await getRepositoriesRegistry()
+    let repositoryRegistry = await getPackageDatabases()
     await repositoryRegistry.setScopeRepo(scope.trim(), result.suggested)
     result.saved = true
     return result
