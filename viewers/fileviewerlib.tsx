@@ -46,8 +46,9 @@ export function getFileKindIcon(name: string, type: 'dir' | 'file'): string {
     if (['.mp4', '.webm', '.avi', '.mov', '.mkv'].includes(ext)) return getIconUrl('film.svg')
     if (['.mp3', '.wav', '.ogg', '.flac', '.m4a'].includes(ext)) return getIconUrl('music.svg')
     if (['.txt', '.md', '.log', '.json', '.ts', '.tsx', '.js', '.jsx', '.css', '.html', '.xml', '.csv', '.py', '.java', '.c', '.cpp', '.go', '.rs', '.sh', '.bat'].includes(ext)) return getIconUrl('file-text.svg')
-    if (['.zip', '.rar', '.7z', '.tar', '.gz'].includes(ext)) return getIconUrl('archive.svg')
-    if (['.pdf'].includes(ext)) return getIconUrl('file-text.svg')
+    if (['.zip', '.rar', '.7z', '.tar', '.gz', '.jar', '.apk', '.ipa'].includes(ext)) return getIconUrl('archive.svg')
+    if (['.xlsx', '.xls', '.xlsm', '.xlsb', '.ods'].includes(ext)) return getIconUrl('grid.svg')
+    if (['.pdf', '.docx'].includes(ext)) return getIconUrl('file-text.svg')
     return getIconUrl('file.svg')
 }
 

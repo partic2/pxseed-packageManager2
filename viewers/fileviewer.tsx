@@ -12,7 +12,7 @@ import { utf8conv } from 'partic2/CodeRunner/jsutils2'
 import {
     theme, getFileKindIcon, formatSize, formatDate, FileHandler, fileHandlerRegistry,
 } from './fileviewerlib'
-import { registerBuiltinFileHandlers } from 'partic2/packageManager2/viewers/index'
+import { registerBuiltinFileHandlers, ensureOptionalFileHandlersLoaded } from 'partic2/packageManager2/viewers/index'
 export var __name__ = requirejs.getLocalRequireModule(require)
 export const fileIdProp = '__partic2/packageManager2/fileviewer.fileId'
 
@@ -396,6 +396,7 @@ export class FileExplorer extends JsxClassComponent<{
 
     // ---- File open with dynamic handler ----------------------------------
     async openFile(filePath: string, opts?: { choose?: boolean }) {
+        await ensureOptionalFileHandlersLoaded()
         if (opts?.choose === true) {
             // 显式选择打开方式：不要求存在匹配的处理器，
             // 列出所有已注册处理器（如用二进制编辑器打开未知类型）
@@ -417,6 +418,12 @@ export class FileExplorer extends JsxClassComponent<{
         let nonCatchAll = handlers.filter(h => !h.extension.includes('*'))
         if (nonCatchAll.length <= 1) {
             await this.runHandler(handlers[0], filePath)
+            return
+        }
+        // 最高优先级处理器严格高于其它匹配项时直接使用它
+        let top = nonCatchAll[0]
+        if (top.priority > 0 && nonCatchAll.every(h => h === top || top.priority > h.priority)) {
+            await this.runHandler(top, filePath)
             return
         }
         let chosen = await this.pickHandler(handlers)
