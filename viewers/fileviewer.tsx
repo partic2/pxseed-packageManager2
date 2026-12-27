@@ -16,6 +16,13 @@ import { registerBuiltinFileHandlers } from 'partic2/packageManager2/viewers/ind
 export var __name__ = requirejs.getLocalRequireModule(require)
 export const fileIdProp = '__partic2/packageManager2/fileviewer.fileId'
 
+// 跨窗口/跨文件系统共享的剪贴板
+const sharedClipboard: {
+    fs: SimpleFileSystem | null
+    paths: string[]
+    mode: 'copy' | 'cut'
+} = { fs: null, paths: [], mode: 'copy' }
+
 // ---------------------------------------------------------------------------
 // 文件夹收藏（所有 FileSystem 汇总在同一个持久化配置中，便于统一查询）
 // ---------------------------------------------------------------------------
@@ -168,7 +175,6 @@ export class FileExplorer extends JsxClassComponent<{
     reactBreadcrumb= new ReactRefEx<HTMLDivElement>()
     reactRoot= new ReactRefEx<HTMLDivElement>()
     private resizeObserver: ResizeObserver | null = null
-    clipboard = { paths: [] as string[], mode: 'copy' as 'copy' | 'cut' }
     history: string[] = []
     lastClickedPath: string | null = null
     filterFocused = false
@@ -546,47 +552,81 @@ export class FileExplorer extends JsxClassComponent<{
     }
 
     doCopy() {
-        this.clipboard.paths = Array.from(this.selected)
-        this.clipboard.mode = 'copy'
+        sharedClipboard.fs = this.fs
+        sharedClipboard.paths = Array.from(this.selected)
+        sharedClipboard.mode = 'copy'
+        this.setState({})
     }
     doCut() {
-        this.clipboard.paths = Array.from(this.selected)
-        this.clipboard.mode = 'cut'
+        sharedClipboard.fs = this.fs
+        sharedClipboard.paths = Array.from(this.selected)
+        sharedClipboard.mode = 'cut'
+        this.setState({})
     }
     async doPaste() {
-        for (let src of this.clipboard.paths) {
+        if (sharedClipboard.paths.length === 0) return
+        let srcFs = sharedClipboard.fs ?? this.fs
+        let dstFs = this.fs
+        let sameFs = srcFs === dstFs
+        let remaining: string[] = []
+        let errors: string[] = []
+        for (let src of sharedClipboard.paths) {
             let name = src.substring(src.lastIndexOf('/') + 1)
             let dst = path.join(this.currPath, name)
-            if (dst === src) dst = dst + '_Copy'
-            if (this.clipboard.mode === 'cut') {
-                await this.fs.rename(src, dst)
-            } else {
-                let ft = await this.fs.filetype(src)
-                if (ft === 'dir') {
-                    // Simple recursive copy via read/write tree
-                    await this.copyDir(src, dst)
+            if (sameFs && dst === src) dst = dst + '_Copy'
+            try {
+                if (sharedClipboard.mode === 'cut' && sameFs) {
+                    await dstFs.rename(src, dst)
                 } else {
-                    let data = await this.fs.readAll(src)
-                    if (data != null) await this.fs.writeAll(dst, data)
+                    let ft = await srcFs.filetype(src)
+                    if (ft === 'none') throw new Error('Source not found')
+                    if (ft === 'dir') {
+                        await this.copyDirFrom(srcFs, src, dstFs, dst)
+                    } else {
+                        let data = await srcFs.readAll(src)
+                        if (data == null) throw new Error('Failed to read source file')
+                        await dstFs.writeAll(dst, data)
+                    }
+                    if (sharedClipboard.mode === 'cut') {
+                        await this.deleteTree(srcFs, src)
+                    }
                 }
+            } catch (err: any) {
+                throwIfAbortError(err)
+                errors.push(`${name}: ${err?.message ?? err}`)
+                remaining.push(src)
             }
         }
-        if (this.clipboard.mode === 'cut') this.clipboard.paths = []
+        if (sharedClipboard.mode === 'cut') sharedClipboard.paths = remaining
+        if (errors.length > 0) {
+            await alert('Paste failed:\n' + errors.join('\n'))
+        }
         await this.doRefresh()
     }
 
-    protected async copyDir(src: string, dst: string) {
-        await this.fs.mkdir(dst)
-        let children = await this.fs.listdir(src)
+    protected async copyDirFrom(srcFs: SimpleFileSystem, src: string, dstFs: SimpleFileSystem, dst: string) {
+        await dstFs.mkdir(dst)
+        let children = await srcFs.listdir(src)
         for (let c of children) {
             let s = path.join(src, c.name)
             let d = path.join(dst, c.name)
-            if (c.type === 'dir') await this.copyDir(s, d)
+            if (c.type === 'dir') await this.copyDirFrom(srcFs, s, dstFs, d)
             else {
-                let data = await this.fs.readAll(s)
-                if (data != null) await this.fs.writeAll(d, data)
+                let data = await srcFs.readAll(s)
+                if (data != null) await dstFs.writeAll(d, data)
             }
         }
+    }
+
+    protected async deleteTree(fs: SimpleFileSystem, target: string) {
+        let ft = await fs.filetype(target)
+        if (ft === 'dir') {
+            let children = await fs.listdir(target)
+            for (let c of children) {
+                await this.deleteTree(fs, path.join(target, c.name))
+            }
+        }
+        await fs.delete2(target)
     }
 
     // ---- Context menu -----------------------------------------------------
@@ -783,7 +823,7 @@ export class FileExplorer extends JsxClassComponent<{
             { label: i18n.delete, icon: 'trash-2.svg', action: () => this.doDelete(), disabled: !hasSel, danger: true },
             { label: i18n.copy, icon: 'copy.svg', action: () => this.doCopy(), disabled: !hasSel },
             { label: i18n.cut, icon: 'scissors.svg', action: () => this.doCut(), disabled: !hasSel },
-            { label: i18n.paste, icon: 'clipboard.svg', action: () => this.doPaste(), disabled: this.clipboard.paths.length === 0 },
+            { label: i18n.paste, icon: 'clipboard.svg', action: () => this.doPaste(), disabled: sharedClipboard.paths.length === 0 },
             { label: i18n.newFolderItem, icon: 'folder-plus.svg', action: () => this.doNewFolder() },
             { label: i18n.selectAll, icon: 'check-square.svg', action: () => this.doSelectAll() },
         ]
@@ -947,7 +987,7 @@ export class FileExplorer extends JsxClassComponent<{
                 <span style={{ width: '1px', height: '20px', background: theme.border, margin: '0 4px' }} />
                 <button onClick={() => this.doCopy()} style={toolBtnText} disabled={!hasSel}><img src={getIconUrl('copy.svg')} style={icon14} />{i18n.copy}</button>
                 <button onClick={() => this.doCut()} style={toolBtnText} disabled={!hasSel}><img src={getIconUrl('scissors.svg')} style={icon14} />{i18n.cut}</button>
-                <button onClick={() => this.doPaste()} style={toolBtnText} disabled={this.clipboard.paths.length === 0}><img src={getIconUrl('clipboard.svg')} style={icon14} />{i18n.paste}</button>
+                <button onClick={() => this.doPaste()} style={toolBtnText} disabled={sharedClipboard.paths.length === 0}><img src={getIconUrl('clipboard.svg')} style={icon14} />{i18n.paste}</button>
                 <div style={{ flexGrow: 1 }} />
                 <button onClick={() => this.setState({ bookmarksMenuOpen: !this.bookmarksMenuOpen })} style={toolBtn} title={i18n.bookmarks}>
                     <img src={getIconUrl('star.svg')} style={icon16} />
@@ -1153,7 +1193,7 @@ export class FileExplorer extends JsxClassComponent<{
                     background: theme.cardBg, borderTop: '1px solid ' + theme.border,
                 }}>
                     {list.length} items{this.selected.size > 0 ? ` · ${this.selected.size} selected` : ''}
-                    {this.clipboard.paths.length > 0 ? ` · clipboard: ${this.clipboard.paths.length} (${this.clipboard.mode})` : ''}
+                    {sharedClipboard.paths.length > 0 ? ` · clipboard: ${sharedClipboard.paths.length} (${sharedClipboard.mode})` : ''}
                 </div>
 
                 {/* Context menu */}
@@ -1183,7 +1223,7 @@ export class FileExplorer extends JsxClassComponent<{
             items.push({ label: i18n.newFileItem, icon: 'file-plus.svg', action: () => { this.closeContextMenu(); this.doNewFile() } })
             items.push({ label: i18n.newFolderItem, icon: 'folder-plus.svg', action: () => { this.closeContextMenu(); this.doNewFolder() } })
             items.push({ separator: true } as any)
-            items.push({ label: i18n.paste, icon: 'clipboard.svg', action: () => { this.closeContextMenu(); this.doPaste() }, disabled: this.clipboard.paths.length === 0 })
+            items.push({ label: i18n.paste, icon: 'clipboard.svg', action: () => { this.closeContextMenu(); this.doPaste() }, disabled: sharedClipboard.paths.length === 0 })
             items.push({ label: i18n.selectAll, icon: 'check-square.svg', action: () => { this.doSelectAll(); this.closeContextMenu() } })
             items.push({ separator: true } as any)
             items.push({ label: i18n.refresh, icon: 'refresh-cw.svg', action: () => { this.doRefresh(); this.closeContextMenu() } })
@@ -1275,7 +1315,9 @@ class FileRow extends JsxClassComponent<FileRowProps> {
     async componentDidMount() {
         try {
             let st = await this.props.fs.stat(this.props.fullPath)
-            this.setState({ size: st.size, mtime: st.mtime })
+            //Remote FileSystem may serialize Date as ISO string.
+            let mtime = st.mtime instanceof Date ? st.mtime : new Date(st.mtime as any)
+            this.setState({ size: st.size, mtime })
         } catch { }
     }
     componentDidUpdate(prev: FileRowProps) {
