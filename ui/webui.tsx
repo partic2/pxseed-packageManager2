@@ -378,6 +378,13 @@ class PackagePanel extends React.Component<{}, PackagePanelState> {
         })
     }
 
+    private async refreshExternalFileHandlers() {
+        try {
+            let mod = await import('../viewers/externalhandlers')
+            await mod.refreshFileOpenHandlers()
+        } catch { }
+    }
+
     //Restart the server host worker, then reload the page once it is back.
     async restartServerProcess() {
         if ((await confirm(i18n.confirmRestartServer)) !== 'ok') return
@@ -462,6 +469,7 @@ class PackagePanel extends React.Component<{}, PackagePanelState> {
         try {
             await this.runOperation('INSTALL', (registry) => registry.installPackage!(source))
             await this.refreshList()
+            await this.refreshExternalFileHandlers()
             this.reportDone(i18n.installDone + ': ' + source)
         } catch (err: any) {
             throwIfAbortError(err)
@@ -489,6 +497,7 @@ class PackagePanel extends React.Component<{}, PackagePanelState> {
         try {
             await this.runOperation('UNINSTALL ' + pkgName, (registry) => registry.uninstallPackage!(pkgName))
             await this.refreshList()
+            await this.refreshExternalFileHandlers()
             this.reportDone(i18n.uninstallDone + ': ' + pkgName)
         } catch (err: any) {
             throwIfAbortError(err)
@@ -502,6 +511,7 @@ class PackagePanel extends React.Component<{}, PackagePanelState> {
         try {
             await this.runOperation('UPGRADE ' + pkgName, (registry) => registry.upgradePackage!(pkgName))
             await this.refreshList()
+            await this.refreshExternalFileHandlers()
             this.reportDone(i18n.upgradeDone + ': ' + pkgName)
         } catch (err: any) {
             throwIfAbortError(err)
@@ -660,6 +670,7 @@ class PackagePanel extends React.Component<{}, PackagePanelState> {
                     : await this.runOperation<import('partic2/packageManager/registry').ImportPackagesArchiveResult>(
                         'IMPORT PACKAGES', (registry) => registry.importPackagesArchiveFromFile!(filePath))
                 await this.refreshList()
+                await this.refreshExternalFileHandlers()
                 let installed = result?.installed?.length ?? 0
                 let failed = result?.failed ?? []
                 if (failed.length > 0) {
@@ -683,6 +694,7 @@ class PackagePanel extends React.Component<{}, PackagePanelState> {
         try {
             await this.runOperation('UPGRADE CORE', (registry) => registry.UpgradeCorePackages())
             await this.refreshList()
+            await this.refreshExternalFileHandlers()
             this.reportDone(i18n.upgradeCoreDone)
         } catch (err: any) {
             throwIfAbortError(err)

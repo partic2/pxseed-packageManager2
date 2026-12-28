@@ -12,7 +12,7 @@ import { utf8conv } from 'partic2/CodeRunner/jsutils2'
 import {
     theme, getFileKindIcon, formatSize, formatDate, FileHandler, fileHandlerRegistry,
 } from './fileviewerlib'
-import { registerBuiltinFileHandlers, ensureOptionalFileHandlersLoaded } from 'partic2/packageManager2/viewers/index'
+import { registerBuiltinFileHandlers, ensureFileOpenHandlersLoaded } from 'partic2/packageManager2/viewers/index'
 export var __name__ = requirejs.getLocalRequireModule(require)
 export const fileIdProp = '__partic2/packageManager2/fileviewer.fileId'
 
@@ -396,7 +396,7 @@ export class FileExplorer extends JsxClassComponent<{
 
     // ---- File open with dynamic handler ----------------------------------
     async openFile(filePath: string, opts?: { choose?: boolean }) {
-        await ensureOptionalFileHandlersLoaded()
+        await ensureFileOpenHandlersLoaded(true)
         if (opts?.choose === true) {
             // 显式选择打开方式：不要求存在匹配的处理器，
             // 列出所有已注册处理器（如用二进制编辑器打开未知类型）

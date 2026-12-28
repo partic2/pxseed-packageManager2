@@ -11,7 +11,7 @@
             "name": "typescript"
         }
     ],
-    "description": "Modern package manager UI and backend for pxseed with package cards, install/upgrade and git proxy settings, operation logs, window management, and built-in file explorer/viewers for code, text, images, media, and binary files; optionally detects CommonFileFormatToolkit1 viewers at runtime for PDF and ZIP files.",
+    "description": "Modern package manager UI and backend for pxseed with package cards, install/upgrade and git proxy settings, operation logs, window management, and built-in file explorer/viewers for code, text, images, media, and binary files; includes a persistent file-open-method registry populated by package onInstalled hooks (such as CommonFileFormatToolkit1 viewers) with lazy external handler loading.",
     "clean":{
         "include": [
             "**/*.js",
@@ -28,6 +28,10 @@
                 "label": "partic2/packageManager2"
             },
             "dependencies": ["partic2/webMediaUtils1", "partic2/proxyTool1","partic2/codemirror2026"],
+            "onUninstalled": {
+                "module": "./fileopenregistry",
+                "func": "onPackageUninstalled"
+            },
             "repositories": {
                 "partic2": [
                     "https://gitee.com/partic/pxseed-${subname}.git",
