@@ -156,6 +156,53 @@ export let i18n = {
     reposScopeExists: 'Scope already exists.',
     reposCount: 'repositories',
     confirmUpgrade: 'Local changes that have notbeen pushed will be overwritten. Continue with the upgrade ',
+    pxseedDiscover: 'Discovery',
+    pxseedDiscoverTitle: 'pxseed discovery',
+    pxseedDiscoverEnable: 'Enable discovery',
+    pxseedDiscoverDisable: 'Disable discovery',
+    pxseedDiscoverOn: 'Discoverable',
+    pxseedDiscoverOff: 'Not discoverable',
+    pxseedDiscoverEnabledHint: 'The pxseeddiscover service is advertised and other pxseed nodes can discover and pair with this server.',
+    pxseedDiscoverDisabledHint: 'Discovery is off. This server is not advertised for pxseed discovery until enabled here.',
+    pxseedDiscoverWorking: 'Working...',
+    pxseedDiscoverName: 'Display name',
+    pxseedDiscoverSaveName: 'Save name',
+    pxseedDiscoverServicePath: 'Service path',
+    pxseedDiscoverServers: 'Discovered pxseed servers',
+    pxseedDiscoverScan: 'Scan',
+    pxseedDiscoverScanning: 'Scanning...',
+    pxseedDiscoverNoServers: 'No other pxseed servers are currently discoverable.',
+    pxseedDiscoverPair: 'Pair',
+    pxseedDiscoverIncoming: 'Incoming pairing requests',
+    pxseedDiscoverOutgoing: 'Outgoing pairing requests',
+    pxseedDiscoverPeers: 'Paired peers',
+    pxseedDiscoverNoIncoming: 'No incoming pairing requests.',
+    pxseedDiscoverNoOutgoing: 'No outgoing pairing requests.',
+    pxseedDiscoverNoPeers: 'No paired peers yet.',
+    pxseedDiscoverApprove: 'Approve',
+    pxseedDiscoverReject: 'Reject',
+    pxseedDiscoverConnect: 'Test connection',
+    pxseedDiscoverRemove: 'Delete',
+    pxseedDiscoverPending: 'Pending',
+    pxseedDiscoverApproved: 'Approved',
+    pxseedDiscoverRejected: 'Rejected',
+    pxseedDiscoverPaired: 'Paired',
+    pxseedDiscoverRequested: 'Requested',
+    pxseedDiscoverFailed: 'Failed',
+    pxseedDiscoverPairRequestSent: 'Pairing request sent. Waiting for approval on the other side.',
+    pxseedDiscoverApprovedNotice: 'Pairing request approved.',
+    pxseedDiscoverRejectedNotice: 'Pairing request rejected.',
+    pxseedDiscoverPeerRemoved: 'Peer removed.',
+    pxseedDiscoverNameSaved: 'Display name saved.',
+    pxseedDiscoverEnabledNotice: 'Discovery enabled.',
+    pxseedDiscoverDisabledNotice: 'Discovery disabled.',
+    pxseedDiscoverConnectOk: 'Connection established with pxprpcKey.',
+    pxseedDiscoverConnectFailed: 'Connection test failed.',
+    pxseedDiscoverPeerNotReachable: 'Peer address is not available; enable discovery on the peer or scan again.',
+    pxseedDiscoverScanFailed: 'Scan failed',
+    pxseedDiscoverActionFailed: 'Operation failed',
+    pxseedDiscoverKey: 'pxprpcKey',
+    pxseedDiscoverNoKey: '(no key required)',
 }
 
 if (language.get().split('-').includes('zh')) {
@@ -311,4 +358,51 @@ if (language.get().split('-').includes('zh')) {
     i18n.reposScopeExists = 'scope 已存在。'
     i18n.reposCount = '个仓库'
     i18n.confirmUpgrade = '未推送的本地修改将被覆盖，是否继续升级'
+    i18n.pxseedDiscover = '发现'
+    i18n.pxseedDiscoverTitle = 'pxseed 发现'
+    i18n.pxseedDiscoverEnable = '开启发现'
+    i18n.pxseedDiscoverDisable = '关闭发现'
+    i18n.pxseedDiscoverOn = '可被探测'
+    i18n.pxseedDiscoverOff = '未开启'
+    i18n.pxseedDiscoverEnabledHint = '已广播 pxseeddiscover 服务，其他 pxseed 节点可以发现、探测并配对连接本机。'
+    i18n.pxseedDiscoverDisabledHint = '发现功能未开启，本机不会注册 pxseeddiscover 服务，其他节点无法探测本机。'
+    i18n.pxseedDiscoverWorking = '处理中...'
+    i18n.pxseedDiscoverName = '显示名称'
+    i18n.pxseedDiscoverSaveName = '保存名称'
+    i18n.pxseedDiscoverServicePath = '服务路径'
+    i18n.pxseedDiscoverServers = '发现的 pxseed 服务'
+    i18n.pxseedDiscoverScan = '扫描'
+    i18n.pxseedDiscoverScanning = '扫描中...'
+    i18n.pxseedDiscoverNoServers = '当前没有发现其他可连接的 pxseed 服务。'
+    i18n.pxseedDiscoverPair = '配对'
+    i18n.pxseedDiscoverIncoming = '收到的配对请求'
+    i18n.pxseedDiscoverOutgoing = '发起的配对请求'
+    i18n.pxseedDiscoverPeers = '已配对节点'
+    i18n.pxseedDiscoverNoIncoming = '暂无收到的配对请求。'
+    i18n.pxseedDiscoverNoOutgoing = '暂无发起的配对请求。'
+    i18n.pxseedDiscoverNoPeers = '暂无已配对节点。'
+    i18n.pxseedDiscoverApprove = '同意'
+    i18n.pxseedDiscoverReject = '拒绝'
+    i18n.pxseedDiscoverConnect = '测试连接'
+    i18n.pxseedDiscoverRemove = '删除'
+    i18n.pxseedDiscoverPending = '等待批准'
+    i18n.pxseedDiscoverApproved = '已批准'
+    i18n.pxseedDiscoverRejected = '已拒绝'
+    i18n.pxseedDiscoverPaired = '已配对'
+    i18n.pxseedDiscoverRequested = '等待对方批准'
+    i18n.pxseedDiscoverFailed = '失败'
+    i18n.pxseedDiscoverPairRequestSent = '已发送配对请求，等待对方批准。'
+    i18n.pxseedDiscoverApprovedNotice = '已批准配对请求。'
+    i18n.pxseedDiscoverRejectedNotice = '已拒绝配对请求。'
+    i18n.pxseedDiscoverPeerRemoved = '已移除配对节点。'
+    i18n.pxseedDiscoverNameSaved = '显示名称已保存。'
+    i18n.pxseedDiscoverEnabledNotice = '发现功能已开启。'
+    i18n.pxseedDiscoverDisabledNotice = '发现功能已关闭。'
+    i18n.pxseedDiscoverConnectOk = '已通过 pxprpcKey 成功建立连接。'
+    i18n.pxseedDiscoverConnectFailed = '连接测试失败。'
+    i18n.pxseedDiscoverPeerNotReachable = '无法获取对端地址，请确认对端已开启发现或重新扫描。'
+    i18n.pxseedDiscoverScanFailed = '扫描失败'
+    i18n.pxseedDiscoverActionFailed = '操作失败'
+    i18n.pxseedDiscoverKey = 'pxprpcKey'
+    i18n.pxseedDiscoverNoKey = '（无需密钥）'
 }

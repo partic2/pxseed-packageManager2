@@ -29,6 +29,7 @@ import { ReposManagerWindow } from './reposmanager'
 import { enableFloatTaskListView } from './windowlist'
 import { PackageCard } from './packagecard'
 import { ProxySettingsFormFields } from './proxysettings'
+import { PxseedDiscoverWindow } from '../pxseeddiscover/ui'
 
 let resourceManager = getResourceManager(__name__)
 
@@ -280,6 +281,7 @@ class PackagePanel extends React.Component<{}, PackagePanelState> {
     private logWindowHandle: NewWindowHandle | null = null
     private gitStatusWindowHandle: NewWindowHandle | null = null
     private reposManagerWindowHandle: NewWindowHandle | null = null
+    private discoverWindowHandle: NewWindowHandle | null = null
     private toastTimer: any = null
     constructor(props: any, ctx: any) {
         super(props, ctx)
@@ -375,6 +377,19 @@ class PackagePanel extends React.Component<{}, PackagePanelState> {
         this.reposManagerWindowHandle = handle
         handle.waitClose().then(() => {
             if (this.reposManagerWindowHandle === handle) this.reposManagerWindowHandle = null
+        })
+    }
+
+    async openDiscoverWindow() {
+        if (this.discoverWindowHandle != null) {
+            await this.discoverWindowHandle.activate()
+            return
+        }
+        let handle = await openNewWindow(<PxseedDiscoverWindow />,
+            { title: i18n.pxseedDiscoverTitle, layoutHint: persistentName + '.pxseedDiscover' })
+        this.discoverWindowHandle = handle
+        handle.waitClose().then(() => {
+            if (this.discoverWindowHandle === handle) this.discoverWindowHandle = null
         })
     }
 
@@ -1124,6 +1139,7 @@ import2env('partic2/packageManager/registry');`,
             { icon: 'terminal.svg', label: i18n.viewLog, run: () => this.openLogWindow(), group: 3, enabledWhileBusy: true },
             { icon: 'folder.svg', label: i18n.fileManager, run: () => this.openFileManager(), group: 3 },
             { icon: 'globe.svg', label: i18n.proxySettings, run: () => this.showProxySettings(), group: 3 },
+            { icon: 'wifi.svg', label: i18n.pxseedDiscover, run: () => this.openDiscoverWindow(), group: 3, enabledWhileBusy: true },
             { icon: 'book-open.svg', label: i18n.openNotebook, run: () => this.openNotebook(), group: 3 },
             { icon: 'arrow-left.svg', label: i18n.backToV1, run: () => this.backToV1(), group: 3 },
             {

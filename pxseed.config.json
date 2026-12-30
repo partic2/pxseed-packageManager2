@@ -28,6 +28,10 @@
                 "label": "partic2/packageManager2"
             },
             "dependencies": ["partic2/webMediaUtils1", "partic2/proxyTool1","partic2/codemirror2026"],
+            "onServerStartup": {
+                "module": "./onServerStartup",
+                "func": "onServerStartup"
+            },
             "onUninstalled": {
                 "module": "./fileopenregistry",
                 "func": "onPackageUninstalled"
